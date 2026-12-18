@@ -12,6 +12,11 @@ import { appLogger } from "../middleware/logger";
 import { ADMIN_QUOTA_CONFIG } from "../config/adminQuota";
 import { createWalletRateLimiter } from "../lib/rateLimit";
 import { RATE_LIMIT_CONFIG } from "../config/rateLimit";
+import {
+  approveComplianceReview,
+  getFlaggedTrades,
+  rejectComplianceReview,
+} from "../services/complianceService";
 
 const tradeStatusUpdateSchema = z.object({
   tradeId: z.string().min(1, "tradeId is required"),
@@ -47,6 +52,10 @@ const VALID_TRANSITIONS: Record<TradeStatus, TradeStatus[]> = {
 function isValidTransition(from: TradeStatus, to: TradeStatus): boolean {
   return VALID_TRANSITIONS[from]?.includes(to) ?? false;
 }
+
+const complianceRejectBodySchema = z.object({
+  reason: z.string().trim().min(1, "reason is required").max(1000),
+});
 
 const adminRateLimit = createWalletRateLimiter(RATE_LIMIT_CONFIG.admin);
 const batchQueryLimiter = createWalletRateLimiter(RATE_LIMIT_CONFIG.batchQuery);
@@ -148,6 +157,136 @@ export function createAdminTradeBatchRouter(
         });
 
         res.status(200).json({ succeeded, failed });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/admin/trades/flagged",
+    authMiddleware,
+    batchQueryLimiter,
+    adminMiddleware,
+    adminRateLimit,
+    async (req: AuthRequest, res: Response, next) => {
+      try {
+        const flaggedTrades = await getFlaggedTrades(prisma);
+
+        const traceCtx = getTraceContext();
+        appLogger.info(
+          {
+            audit: true,
+            eventType: "FLAGGED_TRADES_VIEWED",
+            actionName: "admin.trades.flagged.list",
+            flaggedCount: flaggedTrades.length,
+            adminAddress: req.user?.walletAddress,
+            traceId: traceCtx?.traceId,
+            spanId: traceCtx?.spanId,
+            timestamp: new Date().toISOString(),
+          },
+          `[AdminAudit] Flagged trades viewed: ${flaggedTrades.length} pending by ${req.user?.walletAddress}`,
+        );
+
+        res.status(200).json({ trades: flaggedTrades });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/admin/trades/:id/compliance/approve",
+    authMiddleware,
+    adminRateLimit,
+    adminMiddleware,
+    async (req: AuthRequest, res: Response, next) => {
+      try {
+        const tradeId = req.params.id;
+        const adminAddress = req.user!.walletAddress;
+
+        const updatedTrade = await approveComplianceReview(
+          prisma,
+          tradeId,
+          adminAddress,
+        );
+
+        const traceCtx = getTraceContext();
+        appLogger.info(
+          {
+            audit: true,
+            eventType: "TRADE_COMPLIANCE_APPROVED",
+            actionName: "admin.trades.compliance.approve",
+            tradeId: updatedTrade.tradeId,
+            adminAddress,
+            traceId: traceCtx?.traceId,
+            spanId: traceCtx?.spanId,
+            timestamp: new Date().toISOString(),
+          },
+          `[AdminAudit] Compliance approved for trade ${updatedTrade.tradeId} by ${adminAddress}`,
+        );
+
+        await prisma.adminActionAudit.create({
+          data: {
+            action: "TRADE_COMPLIANCE_APPROVE",
+            actorAddress: adminAddress,
+            targetReference: updatedTrade.tradeId,
+            note: "Compliance review approved",
+          },
+        });
+
+        res.status(200).json({ trade: updatedTrade });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/admin/trades/:id/compliance/reject",
+    authMiddleware,
+    adminRateLimit,
+    adminMiddleware,
+    validateRequest({ body: complianceRejectBodySchema }),
+    async (req: AuthRequest, res: Response, next) => {
+      try {
+        const tradeId = req.params.id;
+        const adminAddress = req.user!.walletAddress;
+        const { reason } = req.body as { reason: string };
+
+        const updatedTrade = await rejectComplianceReview(
+          prisma,
+          tradeId,
+          adminAddress,
+          reason,
+        );
+
+        const traceCtx = getTraceContext();
+        appLogger.info(
+          {
+            audit: true,
+            eventType: "TRADE_COMPLIANCE_REJECTED",
+            actionName: "admin.trades.compliance.reject",
+            tradeId: updatedTrade.tradeId,
+            adminAddress,
+            reason,
+            traceId: traceCtx?.traceId,
+            spanId: traceCtx?.spanId,
+            timestamp: new Date().toISOString(),
+          },
+          `[AdminAudit] Compliance rejected for trade ${updatedTrade.tradeId} by ${adminAddress}: ${reason}`,
+        );
+
+        await prisma.adminActionAudit.create({
+          data: {
+            action: "TRADE_COMPLIANCE_REJECT",
+            actorAddress: adminAddress,
+            targetReference: updatedTrade.tradeId,
+            note: reason,
+          },
+        });
+
+        res.status(200).json({ trade: updatedTrade });
       } catch (error) {
         next(error);
       }
