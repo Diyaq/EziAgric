@@ -166,6 +166,12 @@ messages. To validate locally before pushing:
 npx commitlint --from origin/main --to HEAD --verbose
 ```
 
+## Testing
+
+See the [testing guide](docs/testing-guide.md) for how to set up the test
+environment, run unit, integration, E2E and contract tests, and interpret CI
+output.
+
 ## Pull requests
 
 - Fill in the [PR template](.github/pull_request_template.md), including the issue's area, complexity and `Closes #<number>`.

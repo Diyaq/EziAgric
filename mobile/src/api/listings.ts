@@ -16,6 +16,7 @@ export function buildListingParams(
   if (filters.maxPrice !== undefined) params.maxPrice = filters.maxPrice;
   if (filters.minQuantity !== undefined) params.minQuantity = filters.minQuantity;
   if (filters.maxQuantity !== undefined) params.maxQuantity = filters.maxQuantity;
+  if (filters.status) params.status = filters.status;
   return params;
 }
 

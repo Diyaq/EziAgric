@@ -86,6 +86,7 @@ export interface CreatePendingTradeInput {
   amountUsdc: string;
   buyerLossBps: number;
   sellerLossBps: number;
+  listingId?: string;
 }
 
 export type TradeListFilters = {
@@ -96,7 +97,7 @@ export type TradeListFilters = {
 };
 
 type TradeDatabase = Pick<PrismaClient, "trade" | "dispute" | "disputeCategory"> &
-  Partial<Pick<PrismaClient, "userWatchlist">>;
+  Partial<Pick<PrismaClient, "userWatchlist" | "listing">>;
 
 export class TradeAccessDeniedError extends Error {
   constructor() {
@@ -143,21 +144,65 @@ export class TradeService {
       userId: sanitizeLogField(input.buyerAddress)
     });
 
-    const trade = await this.prisma.trade.create({
-      data: {
-        ...input,
-        // Mirror the legacy amount into the asset-agnostic columns so new
-        // rows are readable through both fields during the transition.
-        amount: input.amountUsdc,
-        assetCode: DEFAULT_SETTLEMENT_ASSET_CODE,
-        status: TradeStatus.PENDING_SIGNATURE,
-      },
+    const { listingId, ...tradeInput } = input;
+
+    const trade = await this.prisma.$transaction(async (tx) => {
+      if (listingId) {
+        const listingDelegate = (tx as unknown as { listing?: PrismaClient["listing"] }).listing;
+        if (listingDelegate) {
+          // Only reserve listings that are still Available; the conditional
+          // update prevents double-reserving under concurrent trade creation.
+          const reserved = await listingDelegate.updateMany({
+            where: { id: listingId, status: "Available" },
+            data: { status: "Reserved" },
+          });
+          if (reserved.count === 0) {
+            throw new Error(`Listing ${listingId} is not available for trade`);
+          }
+        }
+      }
+
+      return tx.trade.create({
+        data: {
+          ...tradeInput,
+          // Mirror the legacy amount into the asset-agnostic columns so new
+          // rows are readable through both fields during the transition.
+          amount: tradeInput.amountUsdc,
+          assetCode: DEFAULT_SETTLEMENT_ASSET_CODE,
+          status: TradeStatus.PENDING_SIGNATURE,
+        },
+      });
     });
     // KPI: record the pending creation so the funnel tracks attempts from the
     // DB side (the on-chain TradeCreated event handler records "created" again
     // once the tx is confirmed, keeping both counts for reconciliation).
     recordTradeFunnelEvent("created");
     return trade;
+  }
+
+  /**
+   * Mark the listing associated with a trade as Sold once the trade completes.
+   * Only transitions listings that are currently Reserved.
+   */
+  async markListingSoldForTrade(tradeId: string): Promise<void> {
+    const listingDelegate = (this.prisma as unknown as { listing?: PrismaClient["listing"] }).listing;
+    if (!listingDelegate) {
+      return;
+    }
+
+    const trade = await this.prisma.trade.findFirst({
+      where: { tradeId },
+      select: { listingId: true } as Prisma.TradeSelect,
+    });
+    const listingId = (trade as { listingId?: string | null } | null)?.listingId;
+    if (!listingId) {
+      return;
+    }
+
+    await listingDelegate.updateMany({
+      where: { id: listingId, status: "Reserved" },
+      data: { status: "Sold" },
+    });
   }
 
   async listUserTrades(address: string, filters: TradeListFilters) {

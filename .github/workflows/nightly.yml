@@ -1,0 +1,39 @@
+name: Nightly Env Parity Check
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  env-parity:
+    name: Check staging/production env parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run env parity check
+        id: parity
+        env:
+          PLATFORM_API_TOKEN: ${{ secrets.PLATFORM_API_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: npx tsx scripts/check-env-parity.ts
+
+      - name: Fail job on drift
+        if: steps.parity.outputs.drift == 'true'
+        run: |
+          echo "Environment drift detected between staging and production. A GitHub issue has been opened."
+          exit 1

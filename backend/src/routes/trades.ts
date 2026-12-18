@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { createTradeSchema, updateTradeSchema } from '../schemas/tradeSchemas';
 import { logger } from '../utils/logger';
 import { buildPriceWarning } from '../services/priceFeedService';
+import { listingService } from '../services/listingService';
 
 const router = Router();
 
@@ -67,6 +68,24 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
  */
 router.post('/', authenticate, validate(createTradeSchema), async (req: Request, res: Response) => {
   try {
+    const { listingId } = req.body ?? {};
+
+    if (listingId !== undefined && listingId !== null) {
+      if (typeof listingId !== 'string' || listingId.trim().length === 0) {
+        return res.status(400).json({ error: 'Invalid listingId' });
+      }
+
+      const listing = await listingService.getListingById(listingId);
+      if (!listing) {
+        return res.status(404).json({ error: 'Listing not found' });
+      }
+      if (listing.status !== 'Available') {
+        return res.status(409).json({
+          error: `Listing is not available for trade (current status: ${listing.status})`,
+        });
+      }
+    }
+
     const trade = await tradeService.createTrade(req.user!.id, req.body);
 
     // Informational only — never blocks trade creation.

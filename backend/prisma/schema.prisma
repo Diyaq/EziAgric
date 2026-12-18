@@ -70,6 +70,15 @@ enum ChainEventSyncStatus {
   DEAD_LETTER
 }
 
+/// Lifecycle of a marketplace listing.
+/// Available listings are shown by default; Reserved once a trade is initiated
+/// against the listing; Sold once the trade completes.
+enum ListingStatus {
+  Available
+  Reserved
+  Sold
+}
+
 /// User model representing a participant in the Amana platform
 /// - walletAddress: Stellar wallet address (stored as lowercase for consistency)
 /// - displayName: User's display name
@@ -776,4 +785,21 @@ model TradeAuditLog {
 
   @@map("trade_audit_log")
   @@index([tradeId, timestamp])
+}
+
+/// Listing model representing an item offered on the marketplace
+model Listing {
+  id          Int           @id @default(autoincrement())
+  title       String        @db.VarChar(255)
+  description String?       @db.Text
+  priceUsdc   String        @default("0") @db.VarChar(100)
+  sellerAddress String      @db.VarChar(255)
+  /// Marketplace visibility state; defaults to Available.
+  status      ListingStatus @default(Available)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status])
+  @@index([sellerAddress])
+  @@index([status, createdAt])
 }
