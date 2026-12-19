@@ -8,7 +8,14 @@ export const tradeApi = {
     limit?: number;
   }): Promise<TradeListResult> {
     const response = await apiClient.get('/trades', { params });
-    return response.data;
+    const { data } = response;
+    // The API wraps lists as `{ items, pagination }`.
+    return {
+      trades: data.trades ?? data.items ?? [],
+      total: data.total ?? data.pagination?.total ?? 0,
+      page: data.page ?? data.pagination?.page ?? 1,
+      limit: data.limit ?? data.pagination?.limit ?? 0,
+    };
   },
 
   async getTrade(tradeId: string): Promise<Trade> {

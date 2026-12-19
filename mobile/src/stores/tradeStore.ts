@@ -27,6 +27,7 @@ interface TradeState {
    */
   lastActionErrorView: AdminErrorView | null;
 
+  /** Loads one page when `params` is given, otherwise every trade. */
   fetchTrades: (params?: { status?: TradeStatus; page?: number }) => Promise<void>;
   /**
    * Refresh a single trade.
@@ -63,6 +64,21 @@ interface TradeState {
   clearErrorView: () => void;
 }
 
+const ALL_TRADES_PAGE_SIZE = 100;
+
+/** Walks every page so callers can group and count the full trade history. */
+async function listAllTrades(): Promise<Pick<TradeListResult, 'trades' | 'total'>> {
+  const trades = new Map<string, Trade>();
+  for (let page = 1; ; page++) {
+    const result = await tradeApi.listTrades({ page, limit: ALL_TRADES_PAGE_SIZE });
+    // Keyed by tradeId: rows can shift between pages while we are reading.
+    result.trades.forEach((trade) => trades.set(trade.tradeId, trade));
+    if (result.trades.length === 0 || page * ALL_TRADES_PAGE_SIZE >= result.total) {
+      return { trades: [...trades.values()], total: result.total };
+    }
+  }
+}
+
 export const useTradeStore = create<TradeState>((set, get) => ({
   trades: [],
   total: 0,
@@ -74,7 +90,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   fetchTrades: async (params) => {
     set({ isLoading: true, errorView: null });
     try {
-      const result: TradeListResult = await tradeApi.listTrades(params);
+      const result = params ? await tradeApi.listTrades(params) : await listAllTrades();
       set({ trades: result.trades, total: result.total, isLoading: false });
     } catch (error: unknown) {
       set({ errorView: viewForError(error), isLoading: false });

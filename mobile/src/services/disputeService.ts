@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import type { EvidenceLocation } from '../hooks/useLocation';
 
 export type Resolution = 'FAVOR_BUYER' | 'FAVOR_SELLER' | 'SPLIT';
 
@@ -10,6 +11,8 @@ export interface EvidenceItem {
   uploadedBy?: string;
   uploadedAt?: string;
   isPodVideo?: boolean;
+  /** Where the evidence was recorded, when the submitter shared it. */
+  location?: EvidenceLocation | null;
 }
 
 export interface DisputeDetail {

@@ -78,6 +78,14 @@ enum TradeFlagReason {
   other
 }
 
+/// Cooperative membership roles, ordered from most to least privileged.
+/// Mirrors COOPERATIVE_ROLES in src/lib/accessControl.ts.
+enum CooperativeRole {
+  OWNER
+  MANAGER
+  MEMBER
+}
+
 /// User model representing a participant in the Amana platform
 /// - walletAddress: Stellar wallet address (stored as lowercase for consistency)
 /// - displayName: User's display name
@@ -111,6 +119,7 @@ model User {
   webhookSubscriptions WebhookSubscription[]
   notifications   InAppNotification[]
   notificationPreference NotificationPreference?
+  cooperativeMemberships CooperativeMember[]
 
   @@index([walletAddress])
 }
@@ -808,4 +817,31 @@ model TradeAuditLog {
 
   @@map("trade_audit_log")
   @@index([tradeId, timestamp])
+}
+
+/// Cooperative groups users who trade together.
+model Cooperative {
+  id        String   @id @default(cuid())
+  name      String   @db.VarChar(255)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members CooperativeMember[]
+}
+
+/// CooperativeMember links a user to a cooperative with a role.
+model CooperativeMember {
+  id            Int             @id @default(autoincrement())
+  cooperativeId String
+  /// Member wallet address (stored as lowercase, like User.walletAddress)
+  walletAddress String          @db.VarChar(255)
+  role          CooperativeRole @default(MEMBER)
+  joinedAt      DateTime        @default(now())
+
+  cooperative Cooperative @relation(fields: [cooperativeId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [walletAddress], references: [walletAddress], onDelete: Cascade)
+
+  @@unique([cooperativeId, walletAddress])
+  @@index([cooperativeId, id])
+  @@index([walletAddress])
 }

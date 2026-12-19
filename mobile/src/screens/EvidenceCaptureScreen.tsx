@@ -14,6 +14,8 @@ import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import apiClient from '../api/client';
 import { useAuthStore } from '../stores/authStore';
+import { useLocation, type EvidenceLocation } from '../hooks/useLocation';
+import { LocationMiniMap } from '../components/LocationMiniMap';
 
 type Props = StackScreenProps<RootStackParamList, 'EvidenceCapture'>;
 
@@ -30,6 +32,8 @@ interface CapturedMedia {
   durationSec?: number;
   fileHash?: string;
   fileSize: number;
+  /** Where the evidence was recorded; null when no fix was available. */
+  location: EvidenceLocation | null;
 }
 
 async function sha256Hex(input: string): Promise<string> {
@@ -54,12 +58,14 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
   const { tradeId } = route.params;
   const insets = useSafeAreaInsets();
   const { token } = useAuthStore();
+  const { permission: locationPermission, requestPermission, getLocation } = useLocation();
 
   const [selectedType, setSelectedType] = useState<MediaType>('video');
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>('idle');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [locating, setLocating] = useState(false);
 
   const handleCapture = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
@@ -67,6 +73,9 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
       Alert.alert('Permission required', 'Camera permission is needed to capture evidence.');
       return;
     }
+
+    // Location is optional: a denial shows a warning but never blocks capture.
+    const canLocate = await requestPermission();
 
     const options: ImagePicker.ImagePickerOptions = {
       mediaTypes: selectedType === 'video'
@@ -97,7 +106,16 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
     const fileSize = asset.fileSize ?? CHUNK_SIZE;
     const fileHash = await sha256Hex(uri);
 
-    setCaptured({ type: selectedType, uri, name, durationSec, fileHash, fileSize });
+    let location: EvidenceLocation | null = null;
+    if (canLocate) {
+      // Drop any earlier capture so it can't be uploaded while we wait.
+      handleReset();
+      setLocating(true);
+      location = await getLocation();
+      setLocating(false);
+    }
+
+    setCaptured({ type: selectedType, uri, name, durationSec, fileHash, fileSize, location });
     setUploadState('captured');
   };
 
@@ -138,6 +156,7 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
           mediaType: captured.type,
           fileName: captured.name,
           ...(captured.durationSec !== undefined ? { durationSec: captured.durationSec } : {}),
+          ...(captured.location ? { location: captured.location } : {}),
         },
         { headers: authHeader }
       );
@@ -204,6 +223,7 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
                     key={t}
                     style={[styles.typeBtn, selectedType === t && styles.typeBtnActive]}
                     onPress={() => { setSelectedType(t); handleReset(); }}
+                    disabled={locating}
                     accessibilityRole="radio"
                     accessibilityLabel={t === 'video' ? 'Video evidence' : 'Photo evidence'}
                     accessibilityState={{ selected: selectedType === t }}
@@ -229,13 +249,18 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
 
               <TouchableOpacity
                 style={[styles.captureArea, captured && styles.captureAreaDone]}
-                onPress={uploadState === 'idle' || uploadState === 'error' ? handleCapture : undefined}
+                onPress={!locating && (uploadState === 'idle' || uploadState === 'error') ? handleCapture : undefined}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel={captured ? `${selectedType === 'video' ? 'Video' : 'Photo'} captured, tap to recapture` : `Tap to ${selectedType === 'video' ? 'record video' : 'capture photo'}`}
-                accessibilityState={{ disabled: uploadState === 'uploading' }}
+                accessibilityState={{ disabled: locating || uploadState === 'uploading', busy: locating }}
               >
-                {captured ? (
+                {locating ? (
+                  <View style={styles.capturePlaceholder}>
+                    <ActivityIndicator color="#2d6a2d" />
+                    <Text style={styles.captureLabel}>Getting location…</Text>
+                  </View>
+                ) : captured ? (
                   <View style={styles.capturedPreview}>
                     <Text style={styles.capturedIcon}>{selectedType === 'video' ? '🎬' : '🖼️'}</Text>
                     <Text style={styles.capturedName}>{captured.name}</Text>
@@ -256,6 +281,24 @@ export default function EvidenceCaptureScreen({ route, navigation }: Props) {
                   </View>
                 )}
               </TouchableOpacity>
+
+              {captured?.location && (
+                <LocationMiniMap
+                  latitude={captured.location.latitude}
+                  longitude={captured.location.longitude}
+                  accuracy={captured.location.accuracy}
+                />
+              )}
+
+              {(captured ? !captured.location : locationPermission === 'denied') && !locating && (
+                <View style={styles.warningBanner} accessibilityRole="alert">
+                  <Text style={styles.warningText}>
+                    {locationPermission === 'denied'
+                      ? 'Location access is off. You can still submit, but mediators will not be able to verify where this was recorded.'
+                      : 'Your location could not be determined. You can still submit, but mediators will not be able to verify where this was recorded.'}
+                  </Text>
+                </View>
+              )}
 
               {captured && uploadState !== 'uploading' && (
                 <TouchableOpacity
@@ -375,6 +418,8 @@ const styles = StyleSheet.create({
   capturedReady: { fontSize: 13, color: '#2d6a2d', fontWeight: '600' },
   retakeBtn: { alignSelf: 'center' },
   retakeBtnText: { color: '#888', fontSize: 13 },
+  warningBanner: { backgroundColor: '#FEF3C7', padding: 12, borderRadius: 8 },
+  warningText: { color: '#92400E', fontSize: 13, lineHeight: 18 },
   errorBanner: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 8, gap: 4 },
   errorText: { color: '#DC2626', fontSize: 13 },
   errorHint: { color: '#991B1B', fontSize: 12 },

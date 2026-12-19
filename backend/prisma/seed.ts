@@ -208,9 +208,19 @@ async function main() {
   for (const coop of DEMO_COOPERATIVES) {
     await prisma.cooperative.upsert({
       where: { id: coop.id },
-      update: { name: coop.name, members: coop.members },
-      create: coop,
+      update: { name: coop.name },
+      create: { id: coop.id, name: coop.name },
     });
+
+    // The first listed member owns the cooperative.
+    for (const [index, walletAddress] of coop.members.entries()) {
+      const role = index === 0 ? 'OWNER' : 'MEMBER';
+      await prisma.cooperativeMember.upsert({
+        where: { cooperativeId_walletAddress: { cooperativeId: coop.id, walletAddress } },
+        update: { role },
+        create: { cooperativeId: coop.id, walletAddress, role },
+      });
+    }
   }
   console.log(`✓ Upserted ${DEMO_COOPERATIVES.length} demo cooperatives`);
 

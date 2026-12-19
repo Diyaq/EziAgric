@@ -7,8 +7,8 @@ import { NextRequest, NextResponse } from "next/server";
  * `application/csp-report` shape from `report-uri`, or the newer Reporting
  * API `application/reports+json` shape) whenever a request violates the
  * Content-Security-Policy set in `src/middleware.ts`. Reports are logged
- * server-side so violation volume/severity can be reviewed during the
- * report-only burn-in period before CSP_ENFORCE is flipped to `true`.
+ * server-side so violation volume/severity can be reviewed, whether the
+ * policy is enforced (the default) or report-only (CSP_ENFORCE=false).
  */
 export async function POST(request: NextRequest) {
   try {

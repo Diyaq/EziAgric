@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -20,12 +20,14 @@ import { buildSupportMailto } from '../constants/support';
 
 type Props = StackScreenProps<RootStackParamList, 'TradeList'>;
 
-const STATUS_FILTERS: Array<{ label: string; value: TradeStatus | 'ALL' }> = [
-  { label: 'All', value: 'ALL' },
-  { label: 'Pending', value: 'PENDING' },
-  { label: 'Active', value: 'IN_TRANSIT' },
-  { label: 'Disputed', value: 'DISPUTED' },
-  { label: 'Done', value: 'COMPLETED' },
+type TradeTab = 'ALL' | 'ACTIVE' | 'DISPUTED' | 'COMPLETED';
+
+/** `statuses: null` matches every trade. */
+const TABS: Array<{ key: TradeTab; label: string; statuses: TradeStatus[] | null }> = [
+  { key: 'ALL', label: 'All', statuses: null },
+  { key: 'ACTIVE', label: 'Active', statuses: ['FUNDED', 'IN_TRANSIT'] },
+  { key: 'DISPUTED', label: 'Disputed', statuses: ['DISPUTED'] },
+  { key: 'COMPLETED', label: 'Completed', statuses: ['COMPLETED'] },
 ];
 
 const STATUS_COLORS: Record<TradeStatus, string> = {
@@ -71,31 +73,32 @@ export default function TradeListScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const { trades, isLoading, errorView, fetchTrades, clearErrorView } = useTradeStore();
   const { clearAuth } = useAuthStore();
-  const [activeFilter, setActiveFilter] = useState<TradeStatus | 'ALL'>('ALL');
-  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState<TradeTab>('ACTIVE');
+  // Tracked per tab so a pull on one tab never shows a spinner on another.
+  const [refreshingTabs, setRefreshingTabs] = useState<Partial<Record<TradeTab, boolean>>>({});
 
-  const load = useCallback(
-    (status?: TradeStatus | 'ALL') => {
-      const s = status ?? activeFilter;
-      fetchTrades(s === 'ALL' ? undefined : { status: s });
-    },
-    [activeFilter, fetchTrades]
-  );
+  // Every trade is loaded once and grouped here, so the badges of all tabs are
+  // always counted from the same data as the lists.
+  const tradesByTab = useMemo(() => {
+    const groups = {} as Record<TradeTab, Trade[]>;
+    TABS.forEach(({ key, statuses }) => {
+      groups[key] = statuses ? trades.filter((t) => statuses.includes(t.status)) : trades;
+    });
+    return groups;
+  }, [trades]);
+
+  const visibleTrades = tradesByTab[activeTab];
+  const isRefreshing = Object.values(refreshingTabs).some(Boolean);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    void fetchTrades();
+  }, [fetchTrades]);
 
   const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await fetchTrades(activeFilter === 'ALL' ? undefined : { status: activeFilter });
-    setRefreshing(false);
-  }, [activeFilter, fetchTrades]);
-
-  const handleFilterChange = (value: TradeStatus | 'ALL') => {
-    setActiveFilter(value);
-    fetchTrades(value === 'ALL' ? undefined : { status: value });
-  };
+    setRefreshingTabs((prev) => ({ ...prev, [activeTab]: true }));
+    await fetchTrades();
+    setRefreshingTabs((prev) => ({ ...prev, [activeTab]: false }));
+  }, [activeTab, fetchTrades]);
 
   const handleLogout = async () => {
     await clearAuth();
@@ -162,22 +165,33 @@ export default function TradeListScreen({ navigation }: Props) {
         </View>
       </View>
 
-      {/* Filter tabs */}
-      <View style={styles.filterRow}>
-        {STATUS_FILTERS.map((f) => (
-          <TouchableOpacity
-            key={f.value}
-            style={[styles.filterTab, activeFilter === f.value && styles.filterTabActive]}
-            onPress={() => handleFilterChange(f.value)}
-            accessibilityRole="tab"
-            accessibilityLabel={`Filter by ${f.label}`}
-            accessibilityState={{ selected: activeFilter === f.value }}
-          >
-            <Text style={[styles.filterLabel, activeFilter === f.value && styles.filterLabelActive]}>
-              {f.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+      {/* Status tabs */}
+      <View style={styles.filterRow} accessibilityRole="tablist">
+        {TABS.map(({ key, label }) => {
+          const selected = activeTab === key;
+          const count = tradesByTab[key].length;
+          return (
+            <TouchableOpacity
+              key={key}
+              style={[styles.filterTab, selected && styles.filterTabActive]}
+              onPress={() => setActiveTab(key)}
+              accessibilityRole="tab"
+              accessibilityLabel={`Filter by ${label}`}
+              accessibilityValue={{ text: `${count} ${count === 1 ? 'trade' : 'trades'}` }}
+              accessibilityState={{ selected }}
+            >
+              <Text style={[styles.filterLabel, selected && styles.filterLabelActive]}>{label}</Text>
+              <View style={[styles.tabBadge, selected && styles.tabBadgeActive]}>
+                <Text
+                  style={[styles.tabBadgeText, selected && styles.filterLabelActive]}
+                  testID={`trade-tab-count-${key}`}
+                >
+                  {count}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {/* Error banner — renders an inline AdminErrorBanner above the
@@ -186,10 +200,7 @@ export default function TradeListScreen({ navigation }: Props) {
         <View style={styles.bannerWrap}>
           <AdminErrorBanner
             view={visibleErrorView}
-            onRetry={() => {
-              const s = activeFilter;
-              void fetchTrades(s === 'ALL' ? undefined : { status: s });
-            }}
+            onRetry={() => void fetchTrades()}
             onSignOut={handleLogout}
             onGoBack={clearErrorView}
             onContactSupport={openSupportMailto}
@@ -198,16 +209,23 @@ export default function TradeListScreen({ navigation }: Props) {
       ) : null}
 
       {/* List */}
-      {isLoading && !refreshing ? (
+      {isLoading && !isRefreshing ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#2d6a2d" />
         </View>
       ) : (
         <FlatList
-          data={trades}
+          key={activeTab}
+          data={visibleTrades}
           keyExtractor={(item) => item.tradeId}
-          contentContainerStyle={trades.length === 0 ? styles.emptyContainer : styles.listContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2d6a2d" />}
+          contentContainerStyle={visibleTrades.length === 0 ? styles.emptyContainer : styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshingTabs[activeTab] === true}
+              onRefresh={onRefresh}
+              tintColor="#2d6a2d"
+            />
+          }
           renderItem={({ item }) => (
             <TradeCard
               trade={item}
@@ -219,9 +237,9 @@ export default function TradeListScreen({ navigation }: Props) {
               <Text style={styles.emptyIcon}>📦</Text>
               <Text style={styles.emptyTitle}>No trades found</Text>
               <Text style={styles.emptyBody}>
-                {activeFilter === 'ALL'
+                {activeTab === 'ALL'
                   ? 'You have no trades yet.'
-                  : `No trades with status "${activeFilter}".`}
+                  : `You have no ${activeTab.toLowerCase()} trades.`}
               </Text>
             </View>
           }
@@ -250,6 +268,7 @@ const styles = StyleSheet.create({
   logoutText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500' },
   filterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingHorizontal: 12,
     paddingVertical: 8,
     backgroundColor: '#fff',
@@ -258,7 +277,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   filterTab: {
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 20,
     backgroundColor: '#f0f4f0',
@@ -266,6 +288,16 @@ const styles = StyleSheet.create({
   filterTabActive: { backgroundColor: '#2d6a2d' },
   filterLabel: { fontSize: 13, color: '#4a6a4a', fontWeight: '500' },
   filterLabelActive: { color: '#fff' },
+  tabBadge: {
+    minWidth: 20,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: '#d0dcd0',
+  },
+  tabBadgeActive: { backgroundColor: '#ffffff33' },
+  tabBadgeText: { fontSize: 11, fontWeight: '700', color: '#1a3a1a' },
   bannerWrap: { paddingHorizontal: 16, paddingTop: 12 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   listContent: { padding: 16, gap: 12 },

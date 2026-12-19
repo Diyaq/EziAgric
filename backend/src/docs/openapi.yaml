@@ -3433,6 +3433,137 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /coops/{id}/members:
+    get:
+      tags: [Cooperatives]
+      summary: List cooperative members
+      description: |-
+        Cooperative admins (`OWNER` or `MANAGER`) receive the cursor-paginated member list.
+        All other callers, including unauthenticated ones, receive only `memberCount`.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: Cooperative identifier.
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          description: Opaque `pageInfo.nextCursor` token from the previous page.
+          schema:
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Member count, plus the member page when the caller is a cooperative admin.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memberCount]
+                properties:
+                  memberCount:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId, displayName, walletAddress, role, joinedAt]
+                      properties:
+                        userId:
+                          type: integer
+                        displayName:
+                          type: string
+                        walletAddress:
+                          type: string
+                        role:
+                          type: string
+                          enum: [OWNER, MANAGER, MEMBER]
+                        joinedAt:
+                          type: string
+                          format: date-time
+                  pageInfo:
+                    type: object
+                    required: [nextCursor, hasNextPage, limit]
+                    properties:
+                      nextCursor:
+                        type: string
+                        nullable: true
+                      hasNextPage:
+                        type: boolean
+                      limit:
+                        type: integer
+        "400":
+          $ref: "#/components/responses/LegacyValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /coops/{id}/members/{userId}:
+    get:
+      tags: [Cooperatives]
+      summary: Get a user's cooperative membership status
+      description: |-
+        `role` and `joinedAt` are included only when the caller is the user in question
+        or a cooperative admin (`OWNER` or `MANAGER`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: Cooperative identifier.
+          schema:
+            type: string
+        - in: path
+          name: userId
+          required: true
+          description: Numeric user identifier.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Membership status returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, isMember]
+                properties:
+                  userId:
+                    type: integer
+                  isMember:
+                    type: boolean
+                  role:
+                    type: string
+                    enum: [OWNER, MANAGER, MEMBER]
+                  joinedAt:
+                    type: string
+                    format: date-time
+        "400":
+          $ref: "#/components/responses/LegacyValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /notifications:
     get:
       tags: [Notifications]

@@ -66,6 +66,12 @@ const config: ExpoConfig = {
         faceIDPermission: 'Amana uses Face ID to protect trade confirmations and settlement approvals.',
       },
     ],
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission: 'Amana uses your location to show mediators where delivery evidence was recorded.',
+      },
+    ],
   ],
 };
 

@@ -14,6 +14,7 @@ import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import { useAuthStore } from '../stores/authStore';
 import { useBiometrics } from '../hooks/useBiometrics';
+import { LocationMiniMap } from '../components/LocationMiniMap';
 import {
   getDisputeDetail,
   resolveDispute,
@@ -235,6 +236,13 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
                   <Text style={styles.evidenceBy}>
                     by {ev.uploadedBy.slice(0, 12)}… · {new Date(ev.uploadedAt).toLocaleDateString()}
                   </Text>
+                  {ev.location && (
+                    <LocationMiniMap
+                      latitude={ev.location.latitude}
+                      longitude={ev.location.longitude}
+                      accuracy={ev.location.accuracy}
+                    />
+                  )}
                 </View>
               </View>
             ))}
