@@ -304,6 +304,8 @@ model TradeEvidence {
   filename    String   @db.VarChar(255)
   mimeType    String   @db.VarChar(100)
   uploadedBy  String   @db.VarChar(255)
+  /// SHA-256 hex digest of the uploaded file, also anchored on-chain. Null for older uploads.
+  contentHash String?  @db.VarChar(64)
   createdAt   DateTime @default(now())
   /// Set when the seller retracts the evidence (soft delete).
   deletedAt   DateTime?

@@ -18,7 +18,7 @@ sequenceDiagram
     Party->>C: initiate_dispute(trade_id, reason_hash)
     Note over C: status Funded → Disputed<br/>DisputeRecord stored
     C-->>L: DISINI
-    Party->>C: submit_evidence(ipfs_hash, description_hash)
+    Party->>C: submit_evidence(cid, content_hash, description_hash)
     C-->>L: EVDSUB
 
     alt Value below quorum threshold (or quorum disabled)

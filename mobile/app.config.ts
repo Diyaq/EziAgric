@@ -63,7 +63,7 @@ const config: ExpoConfig = {
     [
       'expo-local-authentication',
       {
-        faceIDPermission: 'Amana uses Face ID to protect trade confirmations and settlement approvals.',
+        faceIDPermission: 'Amana uses Face ID to log you in and to protect trade confirmations and settlement approvals.',
       },
     ],
   ],

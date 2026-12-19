@@ -1202,6 +1202,44 @@
           "address"
         ]
       },
+      "UserSearchResponse": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "displayName": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "trustScore": {
+                  "type": "number"
+                },
+                "cooperative": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "walletAddress": {
+                  "type": "string",
+                  "description": "Truncated wallet address.",
+                  "example": "GABC...WXYZ"
+                }
+              },
+              "required": [
+                "displayName",
+                "trustScore",
+                "cooperative",
+                "walletAddress"
+              ]
+            }
+          }
+        },
+        "required": [
+          "users"
+        ]
+      },
       "UpdateProfileRequest": {
         "type": "object",
         "properties": {
@@ -1626,6 +1664,13 @@
       "EvidenceUploadResponse": {
         "type": "object",
         "additionalProperties": true,
+        "properties": {
+          "unsignedXdr": {
+            "type": "string",
+            "nullable": true,
+            "description": "Unsigned `submit_evidence` transaction, or null when the trade is not disputed."
+          }
+        },
         "example": {
           "cid": "bafybeigdyrzt6examplecid",
           "tradeId": "3f6e7d1b-1a2b-4c3d-9e8f-123456789abc"
@@ -3185,6 +3230,56 @@
         }
       }
     },
+    "/users/search": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Search users by name, cooperative or partial wallet address",
+        "description": "Limited to 20 requests per minute per user. Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `RATE_LIMIT_EXCEEDED`, `INFRA_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 56
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 10 matching users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "429": {
+            "description": "Search rate limit exceeded."
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/users/{address}": {
       "get": {
         "tags": [
@@ -4329,7 +4424,7 @@
           "Evidence"
         ],
         "summary": "Upload video evidence to IPFS",
-        "description": "Accepts multipart form-data with a `file` field and a `tradeId` field.\nSupported MIME types: `video/mp4`, `video/webm`.\nMaximum file size: 50 MB.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "description": "Accepts multipart form-data with `file`, `tradeId` and `contentHash` fields.\nFor disputed trades the response includes `unsignedXdr`, a `submit_evidence`\ntransaction that anchors the CID and content hash once signed by the uploader.\nSupported MIME types: `video/mp4`, `video/webm`.\nMaximum file size: 50 MB.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
         "security": [
           {
             "bearerAuth": []
@@ -4348,8 +4443,11 @@
                 "type": "object",
                 "properties": {
                   "tradeId": {
+                    "type": "string"
+                  },
+                  "contentHash": {
                     "type": "string",
-                    "format": "uuid"
+                    "description": "SHA-256 hex digest of the file."
                   },
                   "file": {
                     "type": "string",
@@ -4358,6 +4456,7 @@
                 },
                 "required": [
                   "tradeId",
+                  "contentHash",
                   "file"
                 ]
               }

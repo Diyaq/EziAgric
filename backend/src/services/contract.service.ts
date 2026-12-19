@@ -436,6 +436,44 @@ export class ContractService {
   }
 
   /**
+   * Builds an unsigned Soroban XDR for
+   * `submit_evidence(trade_id, caller, cid, content_hash, description_hash)`.
+   * `contentHash` is the SHA-256 hex digest of the pinned file.
+   */
+  public async buildSubmitEvidenceTx(input: {
+    tradeId: string;
+    callerAddress: string;
+    cid: string;
+    contentHash: string;
+    descriptionHash?: string;
+  }): Promise<{ unsignedXdr: string }> {
+    if (!this.contractId) throw new Error("CONTRACT_ID is not configured");
+
+    const account = await getRpcAccount(this.rpcServer, input.callerAddress);
+    const contract = new StellarSdk.Contract(this.contractId);
+
+    const transaction = new StellarSdk.TransactionBuilder(account, {
+      fee: StellarSdk.BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "submit_evidence",
+          StellarSdk.nativeToScVal(BigInt(input.tradeId), { type: "u64" }),
+          StellarSdk.Address.fromString(input.callerAddress).toScVal(),
+          StellarSdk.nativeToScVal(input.cid, { type: "string" }),
+          StellarSdk.xdr.ScVal.scvBytes(Buffer.from(input.contentHash, "hex")),
+          StellarSdk.nativeToScVal(input.descriptionHash ?? "", { type: "string" }),
+        ),
+      )
+      .setTimeout(DEFAULT_TIMEOUT_SECONDS)
+      .build();
+
+    const prepared = await prepareRpcTransaction(this.rpcServer, transaction);
+    return { unsignedXdr: prepared.toXDR() };
+  }
+
+  /**
    * Builds, signs and submits a Soroban transaction invoking `expire_trade(trade_id)`.
    * Used by the trade expiry background job to release funds for trades past
    * their evidence deadline. Throws on any failure so callers can log per-trade errors.

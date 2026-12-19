@@ -195,7 +195,7 @@ sequenceDiagram
     Driver->>IPFS: upload delivery video evidence
     IPFS-->>Driver: CID
     Driver->>Backend: POST /trades/:id/evidence { cid }
-    Backend->>Contract: invoke submit_evidence(trade_id, cid)
+    Backend->>Contract: invoke submit_evidence(trade_id, cid, content_hash)
     Contract-->>Backend: EvidenceSubmitted event
 
     Buyer->>Backend: POST /trades/:id/confirm (buyer confirms receipt)

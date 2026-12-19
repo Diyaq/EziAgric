@@ -54,6 +54,7 @@ const IMPLEMENTED_ROUTES = [
   "/wallet/balance",
   "/wallet/path-payment-quote",
   "/users/me",
+  "/users/search",
   "/users/{address}",
   "/dispute-categories",
   "/dispute-categories/{id}",

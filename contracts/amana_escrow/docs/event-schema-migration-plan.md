@@ -192,6 +192,7 @@ async function handleClawbackExecuted(event: ContractEvent): Promise<void> {
 |---|---|---|
 | 1 (baseline) | All original lifecycle events (`TRDCRT`, `TRDFND`, `DELCNF`, `RELSD`, `DISINI`, `DISRES`, `EVDSUB`, `VIDPRF`, `MNFST`, `MEDADD`, `MEDREM`, `TRDCAN`, `UPGRAD`, `PTHINT`, `PTHPAY`) | shape locked, no version field |
 | 1 (v1.1) | `ClawbackExecutedEvent` introduced with `schema_version = 1` field | `CLWBCK` (new) |
+| 1 (v1.2) | Mediator stake events introduced with `schema_version = 1` field | `MSTKCF`, `MSTKDP`, `MSTKRT`, `MSTKSL` (new) |
 
 ---
 

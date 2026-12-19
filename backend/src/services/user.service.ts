@@ -4,6 +4,8 @@ import { UpdateProfileInput, updateProfileSchema } from "../validators/user.vali
 import { AppError, ErrorCode } from "../errors/errorCodes";
 import { normalizePhoneE164 } from "../validators/phone.validators";
 import { sendSms } from "./smsService";
+import { ReputationService } from "./reputation.service";
+import { prisma } from "../lib/db";
 import { StrKey } from "@stellar/stellar-sdk";
 import { createHmac, randomInt, timingSafeEqual } from "crypto";
 
@@ -454,6 +456,70 @@ export async function getPublicProfile(address: string) {
       phoneVerified: Boolean(data.phone_verified),
       createdAt: data.created_at,
     };
+  } catch (error: any) {
+    if (error.name === 'AppError') throw error;
+    throw new AppError(ErrorCode.INFRA_ERROR, 'User service dependency failure', 503);
+  }
+}
+
+const USER_SEARCH_LIMIT = 10;
+
+export interface UserSearchResult {
+  displayName: string | null;
+  trustScore: number;
+  cooperative: string | null;
+  /** Shortened to `GABC...WXYZ` so search cannot be used to harvest addresses. */
+  walletAddress: string;
+}
+
+function truncateAddress(address: string): string {
+  const upper = address.toUpperCase();
+  return `${upper.slice(0, 4)}...${upper.slice(-4)}`;
+}
+
+/**
+ * Search active users by display name, cooperative or partial wallet address.
+ *
+ * `query` must already satisfy `searchUsersQuerySchema`, which leaves `_` as
+ * the only LIKE wildcard to escape. The pattern is double-quoted because `.`
+ * is a separator in PostgREST filters, hence the doubled backslash.
+ */
+export async function searchUsers(query: string): Promise<UserSearchResult[]> {
+  const supabase = getSupabaseClient();
+  const pattern = `"%${query.replace(/_/g, "\\\\_")}%"`;
+
+  try {
+    // SELECT is idempotent — safe to retry
+    const { data, error } = await retryAsync(
+      () => Promise.resolve(
+        supabase
+          .from("users")
+          .select("address, display_name, cooperative")
+          .or(
+            `display_name.ilike.${pattern},cooperative.ilike.${pattern},address.ilike.${pattern}`,
+          )
+          .is("deactivated_at", null)
+          .order("display_name", { ascending: true })
+          .limit(USER_SEARCH_LIMIT)
+      ),
+      { operationName: "search_users" },
+    );
+
+    if (error) {
+      throw new AppError(ErrorCode.INFRA_ERROR, 'User search failed', 500);
+    }
+
+    const rows = data ?? [];
+    const trustScores = await new ReputationService(prisma).getTrustScores(
+      rows.map((row) => row.address),
+    );
+
+    return rows.map((row) => ({
+      displayName: row.display_name ?? null,
+      trustScore: trustScores.get(row.address.toLowerCase())!,
+      cooperative: row.cooperative ?? null,
+      walletAddress: truncateAddress(row.address),
+    }));
   } catch (error: any) {
     if (error.name === 'AppError') throw error;
     throw new AppError(ErrorCode.INFRA_ERROR, 'User service dependency failure', 503);
