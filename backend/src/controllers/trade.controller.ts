@@ -24,6 +24,9 @@ interface CreateTradeBody {
   amountUsdc?: unknown;
   buyerLossBps?: unknown;
   sellerLossBps?: unknown;
+  commodity?: string;
+  quantity?: string;
+  unit?: string;
 }
 
 function parseAdminPubkeys(): Set<string> {
@@ -67,7 +70,15 @@ export class TradeController {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid buyer wallet address", 400);
       }
 
-      const { sellerAddress, amountUsdc, buyerLossBps, sellerLossBps } = req.body as CreateTradeBody;
+      const {
+        sellerAddress,
+        amountUsdc,
+        buyerLossBps,
+        sellerLossBps,
+        commodity,
+        quantity,
+        unit,
+      } = req.body as CreateTradeBody;
       if (!this.isValidPublicKey(sellerAddress)) {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid sellerAddress", 400);
       }
@@ -116,6 +127,9 @@ export class TradeController {
         amountUsdc: normalizedAmountUsdc,
         buyerLossBps: buyerBps,
         sellerLossBps: sellerBps,
+        commodity,
+        quantity,
+        unit,
       });
 
       return res.status(201).json({ tradeId, unsignedXdr });

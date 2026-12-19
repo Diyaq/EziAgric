@@ -129,6 +129,10 @@ model Trade {
   amountUsdc    String      @default("0") @db.VarChar(100)
   buyerLossBps  Int         @default(5000)
   sellerLossBps Int         @default(5000)
+  /// What is being traded. Off-chain only; null for trades that predate these columns.
+  commodity     String?     @db.VarChar(100)
+  quantity      String?     @db.VarChar(50)
+  unit          String?     @db.VarChar(50)
   /// Monotonic optimistic concurrency counter for status transitions.
   version       Int         @default(0)
   status        TradeStatus @default(CREATED)

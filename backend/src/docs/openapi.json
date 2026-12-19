@@ -1246,6 +1246,18 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 10000
+          },
+          "commodity": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "quantity": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 50
           }
         },
         "required": [
@@ -3750,6 +3762,56 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/trades/export.csv": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Export completed trades as CSV",
+        "description": "Streams a CSV of the caller's completed trades. Columns: trade_id, commodity, quantity, price_cngn, counterparty, settled_at, platform_fee. Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Earliest settlement date, as YYYY-MM-DD or an ISO 8601 datetime.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Latest settlement date, inclusive, as YYYY-MM-DD or an ISO 8601 datetime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV file returned as an attachment.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"

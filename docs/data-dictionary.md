@@ -42,6 +42,9 @@ Core escrow trade entity. Stores trade details, status, and financial terms.
 | status | TradeStatus | No | Current trade state |
 | buyerLossBps | INTEGER | No | Buyer's loss share in basis points (default 5000 = 50%) |
 | sellerLossBps | INTEGER | No | Seller's loss share in basis points (default 5000 = 50%) |
+| commodity | VARCHAR(100) | Yes | Commodity being traded |
+| quantity | VARCHAR(50) | Yes | Quantity being traded |
+| unit | VARCHAR(50) | Yes | Unit the quantity is measured in |
 | createdAt | TIMESTAMP(3) | No | Creation timestamp |
 | updatedAt | TIMESTAMP(3) | No | Last update timestamp |
 
