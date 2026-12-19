@@ -368,6 +368,24 @@ export function openAdminEventStream(
   };
 }
 
+export interface AdminContractParams {
+  feeBps: number;
+  maxTradeAmount: string;
+  mediatorTimeout: string;
+}
+
+export interface AdminContractParamChange {
+  actor: string;
+  timestamp: string;
+  parameter: string;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface AdminContractChangeHistoryResponse {
+  entries: AdminContractParamChange[];
+}
+
 export const adminApi = {
   /** Soroban-backed contract maintenance. Each call returns an unsigned XDR. */
   contract: {
@@ -395,6 +413,38 @@ export const adminApi = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+
+    getParams: (token: string, options?: AdminRequestOptions) =>
+      adminRequest<AdminContractParams>("/admin/contract/params", token, options),
+
+    updateMaxTradeAmount: (
+      token: string,
+      body: { maxTradeAmount: string },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<UnsignedTxResponse>("/admin/contract/max-trade-amount", token, {
+        ...options,
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    updateMediatorTimeout: (
+      token: string,
+      body: { mediatorTimeout: string },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<UnsignedTxResponse>("/admin/contract/mediator-timeout", token, {
+        ...options,
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    changeHistory: (token: string, options?: AdminRequestOptions) =>
+      adminRequest<AdminContractChangeHistoryResponse>(
+        "/admin/contract/params/history",
+        token,
+        options,
+      ),
   },
 
   trades: {

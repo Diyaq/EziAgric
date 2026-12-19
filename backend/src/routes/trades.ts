@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { tradeService } from '../services/tradeService';
 import { authenticate } from '../middleware/auth';
 import { validate } from '../middleware/validate';
@@ -8,6 +9,11 @@ import { buildPriceWarning } from '../services/priceFeedService';
 import { complianceService } from '../services/complianceService';
 
 const router = Router();
+
+const flagTradeSchema = z.object({
+  reason: z.enum(['fraud', 'price_manipulation', 'fake_listing', 'other']),
+  details: z.string().trim().min(1).max(1000),
+});
 
 /**
  * GET /trades/:id/timeline
@@ -128,6 +134,49 @@ router.post('/:id/lock-funds', authenticate, async (req: Request, res: Response)
   } catch (error) {
     logger.error('Failed to lock funds', { error, tradeId: req.params.id });
     return res.status(500).json({ error: 'Failed to lock funds' });
+  }
+});
+
+/**
+ * POST /trades/:id/flag
+ * Flags a trade for moderation. The reporter identity is never exposed to
+ * trade participants.
+ */
+router.post('/:id/flag', authenticate, validate(flagTradeSchema), async (req: Request, res: Response) => {
+  try {
+    const trade = await tradeService.getTradeById(req.params.id);
+
+    if (!trade) {
+      return res.status(404).json({ error: 'Trade not found' });
+    }
+
+    const reporterAddress = req.user!.id;
+    const { reason, details } = req.body as z.infer<typeof flagTradeSchema>;
+
+    const existing = await tradeService.findTradeFlag(req.params.id, reporterAddress);
+    if (existing) {
+      return res.status(409).json({ error: 'Trade already flagged by this user' });
+    }
+
+    try {
+      await tradeService.createTradeFlag({
+        tradeId: req.params.id,
+        reporterAddress,
+        reason,
+        details,
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002' || error?.code === '23505') {
+        return res.status(409).json({ error: 'Trade already flagged by this user' });
+      }
+      throw error;
+    }
+
+    // Minimal body — never echo the reporter identity.
+    return res.status(201).json({ flagged: true });
+  } catch (error) {
+    logger.error('Failed to flag trade', { error, tradeId: req.params.id });
+    return res.status(500).json({ error: 'Failed to flag trade' });
   }
 });
 

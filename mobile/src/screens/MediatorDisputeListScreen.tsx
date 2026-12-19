@@ -23,6 +23,31 @@ interface DisputeSummary {
   status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED';
   createdAt: string;
   slaDeadlineAt?: string;
+  resolvedAt?: string;
+  updatedAt?: string;
+  commodity?: string;
+}
+
+type FilterTab = 'ALL' | 'PENDING' | 'UNDER_REVIEW' | 'RESOLVED';
+
+const FILTER_TABS: { key: FilterTab; label: string; statuses: string }[] = [
+  { key: 'ALL', label: 'All', statuses: 'OPEN,UNDER_REVIEW,RESOLVED' },
+  { key: 'PENDING', label: 'Pending', statuses: 'OPEN' },
+  { key: 'UNDER_REVIEW', label: 'Under Review', statuses: 'UNDER_REVIEW' },
+  { key: 'RESOLVED', label: 'Resolved', statuses: 'RESOLVED' },
+];
+
+const RESOLVED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+function daysSince(iso: string): number {
+  const ms = Date.now() - new Date(iso).getTime();
+  return Math.max(0, Math.floor(ms / (24 * 60 * 60 * 1000)));
+}
+
+function daysLabel(iso: string): string {
+  const d = daysSince(iso);
+  if (d === 0) return 'Opened today';
+  return d === 1 ? 'Opened 1 day ago' : `Opened ${d} days ago`;
 }
 
 function slaColor(deadlineIso?: string): string {
@@ -50,21 +75,33 @@ export default function MediatorDisputeListScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<FilterTab>('PENDING');
 
   const loadDisputes = useCallback(async () => {
+    const tab = FILTER_TABS.find((t) => t.key === activeTab) ?? FILTER_TABS[1];
     try {
       const r = await apiClient.get('/mediator/disputes', {
-        params: { status: 'OPEN,UNDER_REVIEW' },
+        params: { status: tab.statuses },
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      setDisputes(r.data.disputes ?? r.data);
+      const raw: DisputeSummary[] = r.data.disputes ?? r.data;
+      const filtered =
+        activeTab === 'RESOLVED'
+          ? raw.filter((d) => {
+              const ts = d.resolvedAt ?? d.updatedAt;
+              if (!ts) return false;
+              return Date.now() - new Date(ts).getTime() <= RESOLVED_WINDOW_MS;
+            })
+          : raw;
+      setDisputes(filtered);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load disputes');
     }
-  }, [token]);
+  }, [token, activeTab]);
 
   useEffect(() => {
+    setLoading(true);
     loadDisputes().finally(() => setLoading(false));
   }, [loadDisputes]);
 
@@ -81,16 +118,21 @@ export default function MediatorDisputeListScreen({ navigation }: Props) {
     >
       <View style={styles.cardTop}>
         <Text style={styles.disputeId}>#{item.id.slice(0, 10)}…</Text>
-        <View style={[styles.statusBadge, item.status === 'UNDER_REVIEW' && styles.badgeReview]}>
+        <View
+          style={[
+            styles.statusBadge,
+            item.status === 'UNDER_REVIEW' && styles.badgeReview,
+            item.status === 'RESOLVED' && styles.badgeResolved,
+          ]}
+        >
           <Text style={styles.statusText}>{item.status.replace('_', ' ')}</Text>
         </View>
       </View>
       <Text style={styles.tradeRef}>Trade: {item.tradeId.slice(0, 14)}…</Text>
+      {item.commodity ? <Text style={styles.commodity}>{item.commodity}</Text> : null}
       <Text style={styles.reason} numberOfLines={2}>{item.reason}</Text>
       <View style={styles.cardBottom}>
-        <Text style={styles.createdAt}>
-          {new Date(item.createdAt).toLocaleDateString()}
-        </Text>
+        <Text style={styles.createdAt}>{daysLabel(item.createdAt)}</Text>
         <Text style={[styles.sla, { color: slaColor(item.slaDeadlineAt) }]}>
           ⏱ {slaLabel(item.slaDeadlineAt)}
         </Text>
@@ -106,6 +148,22 @@ export default function MediatorDisputeListScreen({ navigation }: Props) {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Dispute Queue</Text>
         <View style={{ width: 60 }} />
+      </View>
+
+      <View style={styles.tabs}>
+        {FILTER_TABS.map((tab) => {
+          const active = tab.key === activeTab;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={[styles.tab, active && styles.tabActive]}
+              onPress={() => setActiveTab(tab.key)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {loading && <ActivityIndicator color="#2d6a2d" size="large" style={{ marginTop: 40 }} />}
@@ -126,7 +184,15 @@ export default function MediatorDisputeListScreen({ navigation }: Props) {
           ListEmptyComponent={
             <View style={styles.empty}>
               <Text style={styles.emptyIcon}>✅</Text>
-              <Text style={styles.emptyText}>No open disputes</Text>
+              <Text style={styles.emptyText}>
+                {activeTab === 'ALL'
+                  ? 'No disputes'
+                  : activeTab === 'PENDING'
+                    ? 'No pending disputes'
+                    : activeTab === 'UNDER_REVIEW'
+                      ? 'No disputes under review'
+                      : 'No disputes resolved in the last 30 days'}
+              </Text>
             </View>
           }
         />
@@ -149,6 +215,25 @@ const styles = StyleSheet.create({
   },
   backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', width: 60 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a' },
+  tabs: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e8e0',
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+    backgroundColor: '#f0f4f0',
+  },
+  tabActive: { backgroundColor: '#2d6a2d' },
+  tabText: { fontSize: 12, fontWeight: '600', color: '#555' },
+  tabTextActive: { color: '#fff' },
   list: { padding: 16, gap: 12 },
   card: {
     backgroundColor: '#fff',
@@ -169,8 +254,10 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeReview: { backgroundColor: '#FEF3C7' },
+  badgeResolved: { backgroundColor: '#DCFCE7' },
   statusText: { fontSize: 11, fontWeight: '700', color: '#333' },
   tradeRef: { fontSize: 12, color: '#888', fontFamily: 'monospace' },
+  commodity: { fontSize: 13, color: '#2d6a2d', fontWeight: '600' },
   reason: { fontSize: 14, color: '#333', lineHeight: 20 },
   cardBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   createdAt: { fontSize: 12, color: '#888' },

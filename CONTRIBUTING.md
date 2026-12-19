@@ -166,6 +166,54 @@ messages. To validate locally before pushing:
 npx commitlint --from origin/main --to HEAD --verbose
 ```
 
+## Secret scanning (pre-commit hooks)
+
+Hardcoded secrets (API keys, private keys, JWT secrets) must never reach the
+remote. The repository uses [`gitleaks`](https://github.com/gitleaks/gitleaks)
+as a pre-commit hook via the [pre-commit](https://pre-commit.com/) framework,
+configured in `.pre-commit-config.yaml` with custom rules in `.gitleaks.toml`
+(including Stellar private keys and Supabase service role keys).
+
+### Installing the hooks
+
+Install the hooks once per clone, either with the pre-commit framework:
+
+```sh
+pip install pre-commit
+pre-commit install
+```
+
+or with the repository helper script:
+
+```sh
+./scripts/install-git-hooks.sh
+```
+
+After installation, `gitleaks` runs automatically on staged changes and blocks
+the commit when a secret is detected.
+
+### Running gitleaks manually
+
+To scan your staged changes before committing:
+
+```sh
+gitleaks protect --staged --config .gitleaks.toml
+```
+
+To scan the whole working tree:
+
+```sh
+gitleaks detect --config .gitleaks.toml
+```
+
+### Handling false positives
+
+If `gitleaks` flags a false positive (for example a test fixture), add an
+allowlist entry to `.gitleaks.toml` — a path, regex or commit allowlist — with a
+short comment explaining why it is safe. Do not disable the hook or bypass it
+with `--no-verify`; if a real secret was committed, rotate the credential
+immediately and remove it from history.
+
 ## Pull requests
 
 - Fill in the [PR template](.github/pull_request_template.md), including the issue's area, complexity and `Closes #<number>`.
