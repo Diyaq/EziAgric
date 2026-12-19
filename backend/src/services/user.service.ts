@@ -597,3 +597,196 @@ export async function deactivateUser(address: string) {
     throw new AppError(ErrorCode.INFRA_ERROR, 'User deactivation failed', 503);
   }
 }
+
+export type AdminUserStatus = 'active' | 'suspended';
+export type AdminKycStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+
+export interface ListUsersForAdminParams {
+  page?: number;
+  limit?: number;
+  status?: AdminUserStatus;
+  kycStatus?: AdminKycStatus;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  address: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  status: AdminUserStatus;
+  kycStatus: AdminKycStatus;
+  phoneVerified: boolean;
+  suspendedAt: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface AdminUserListResult {
+  users: AdminUserSummary[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+function mapAdminUser(row: any): AdminUserSummary {
+  return {
+    id: row.id,
+    address: row.address,
+    displayName: row.display_name ?? null,
+    avatarUrl: row.avatar_url ?? null,
+    status: (row.status ?? 'active') as AdminUserStatus,
+    kycStatus: (row.kyc_status ?? 'unverified') as AdminKycStatus,
+    phoneVerified: Boolean(row.phone_verified),
+    suspendedAt: row.suspended_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? null,
+  };
+}
+
+/**
+ * List users for the admin console with pagination and optional filters.
+ *
+ * Idempotent read — retried on transient failures.
+ */
+export async function listUsersForAdmin(
+  params: ListUsersForAdminParams = {},
+): Promise<AdminUserListResult> {
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const limit = Math.min(100, Math.max(1, Math.floor(params.limit ?? 20)));
+  const from = (page - 1) * limit;
+  const to = from + limit - 1;
+
+  const supabase = getSupabaseClient();
+
+  try {
+    let query = supabase
+      .from('users')
+      .select(
+        'id, address, display_name, avatar_url, status, kyc_status, phone_verified, suspended_at, created_at, updated_at',
+        { count: 'exact' },
+      );
+
+    if (params.status) {
+      query = query.eq('status', params.status);
+    }
+    if (params.kycStatus) {
+      query = query.eq('kyc_status', params.kycStatus);
+    }
+
+    const { data, count, error } = await retryAsync(
+      () => Promise.resolve(query.order('created_at', { ascending: false }).range(from, to)),
+      { operationName: 'list_users_for_admin' },
+    );
+
+    if (error) {
+      throw new AppError(ErrorCode.INFRA_ERROR, 'Failed to list users', 500);
+    }
+
+    return {
+      users: (data ?? []).map(mapAdminUser),
+      total: count ?? 0,
+      page,
+      limit,
+    };
+  } catch (error: any) {
+    if (error.name === 'AppError') throw error;
+    throw new AppError(ErrorCode.INFRA_ERROR, 'User service dependency failure', 503);
+  }
+}
+
+export type AdminUserAction =
+  | { type: 'suspend' }
+  | { type: 'reinstate' }
+  | { type: 'setKycStatus'; kycStatus: AdminKycStatus };
+
+const VALID_KYC_STATUSES: AdminKycStatus[] = ['unverified', 'pending', 'verified', 'rejected'];
+
+/**
+ * Apply an administrative action to a user account.
+ *
+ * Retry strategy:
+ *   - Pre-flight read is idempotent → retried.
+ *   - The UPDATE is a stateful write → not auto-retried (maxRetries: 0).
+ */
+export async function updateUserByAdmin(
+  userId: string,
+  action: AdminUserAction,
+): Promise<AdminUserSummary> {
+  if (!userId) {
+    throw new AppError(ErrorCode.VALIDATION_ERROR, 'User id is required', 400);
+  }
+
+  const supabase = getSupabaseClient();
+
+  try {
+    const { data: existing, error: fetchError } = await retryAsync(
+      () => Promise.resolve(
+        supabase
+          .from('users')
+          .select('id')
+          .eq('id', userId)
+          .single()
+      ),
+      { operationName: 'find_user_for_admin_update' },
+    );
+
+    if (fetchError) {
+      if (fetchError.code === 'PGRST116') {
+        throw new AppError(ErrorCode.NOT_FOUND, 'User not found', 404);
+      }
+      throw new AppError(ErrorCode.INFRA_ERROR, 'Failed to load user', 500);
+    }
+
+    if (!existing) {
+      throw new AppError(ErrorCode.NOT_FOUND, 'User not found', 404);
+    }
+
+    const now = new Date().toISOString();
+    const updates: Record<string, any> = { updated_at: now };
+
+    switch (action.type) {
+      case 'suspend':
+        updates.status = 'suspended';
+        updates.suspended_at = now;
+        break;
+      case 'reinstate':
+        updates.status = 'active';
+        updates.suspended_at = null;
+        break;
+      case 'setKycStatus':
+        if (!VALID_KYC_STATUSES.includes(action.kycStatus)) {
+          throw new AppError(ErrorCode.VALIDATION_ERROR, 'Invalid KYC status', 400);
+        }
+        updates.kyc_status = action.kycStatus;
+        break;
+      default:
+        throw new AppError(ErrorCode.VALIDATION_ERROR, 'Unsupported admin action', 400);
+    }
+
+    const { data: updated, error: updateError } = await retryAsync(
+      () => Promise.resolve(
+        supabase
+          .from('users')
+          .update(updates)
+          .eq('id', userId)
+          .select(
+            'id, address, display_name, avatar_url, status, kyc_status, phone_verified, suspended_at, created_at, updated_at',
+          )
+          .single()
+      ),
+      { operationName: 'update_user_by_admin', maxRetries: 0 },
+    );
+
+    if (updateError) {
+      if (updateError.code === 'PGRST116') {
+        throw new AppError(ErrorCode.NOT_FOUND, 'User not found', 404);
+      }
+      throw new AppError(ErrorCode.INFRA_ERROR, 'Failed to update user', 500);
+    }
+
+    return mapAdminUser(updated);
+  } catch (error: any) {
+    if (error.name === 'AppError') throw error;
+    throw new AppError(ErrorCode.INFRA_ERROR, 'User service dependency failure', 503);
+  }
+}
