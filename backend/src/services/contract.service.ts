@@ -436,6 +436,56 @@ export class ContractService {
   }
 
   /**
+   * Builds, signs and submits a Soroban transaction invoking `expire_trade(trade_id)`.
+   * Used by the trade expiry background job to release funds for trades past
+   * their evidence deadline. Throws on any failure so callers can log per-trade errors.
+   */
+  public async expireTrade(input: {
+    tradeId: string;
+    sourceAddress: string;
+  }): Promise<StellarSdk.rpc.Api.SendTransactionResponse> {
+    if (!this.contractId) throw new Error("CONTRACT_ID is not configured");
+
+    const account = await getRpcAccount(this.rpcServer, input.sourceAddress);
+    const contract = new StellarSdk.Contract(this.contractId);
+
+    const transaction = new StellarSdk.TransactionBuilder(account, {
+      fee: StellarSdk.BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "expire_trade",
+          StellarSdk.nativeToScVal(BigInt(input.tradeId), { type: "u64" }),
+        ),
+      )
+      .setTimeout(DEFAULT_TIMEOUT_SECONDS)
+      .build();
+
+    const simulation = await simulateRpcTransaction(this.rpcServer, transaction);
+    if ("error" in simulation && typeof simulation.error === "string") {
+      throw new Error(
+        `Failed to simulate expire_trade transaction: ${simulation.error}`,
+      );
+    }
+
+    const prepared = await prepareRpcTransaction(this.rpcServer, transaction);
+    prepared.sign(StellarSdk.Keypair.fromSecret(input.sourceAddress));
+
+    const sendResult = await withRpcMetrics("sendTransaction", () =>
+      retryAsync(() => this.rpcServer.sendTransaction(prepared)),
+    );
+
+    if (sendResult.status === "ERROR") {
+      throw new Error(
+        `Failed to submit expire_trade transaction: ${JSON.stringify(sendResult.errorResult ?? sendResult)}`,
+      );
+    }
+
+    return sendResult;
+  }
+
+  /**
    * Log an admin Soroban call with its tracing IDs, so a single admin request
    * can be followed from the HTTP log line through to the contract invocation
    * it produced (#21).
