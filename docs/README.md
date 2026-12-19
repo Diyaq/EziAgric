@@ -10,6 +10,7 @@
 - [ADR-002: Escrow loss-sharing model](adr/ADR-002-escrow-loss-sharing-model.md)
 - [ADR-003: Off-chain vs on-chain data partitioning](adr/ADR-003-offchain-vs-onchain-data-partitioning.md)
 - [ADR-009: Trust score algorithm](adr/ADR-009-trust-score-algorithm.md)
+- [ADR-010: Offline sync strategy for mobile](adr/adr-011-offline-sync.md)
 
 ## Architecture
 

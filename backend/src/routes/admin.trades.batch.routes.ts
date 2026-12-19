@@ -48,6 +48,11 @@ function isValidTransition(from: TradeStatus, to: TradeStatus): boolean {
   return VALID_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
+const flaggedTradesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
 const adminRateLimit = createWalletRateLimiter(RATE_LIMIT_CONFIG.admin);
 const batchQueryLimiter = createWalletRateLimiter(RATE_LIMIT_CONFIG.batchQuery);
 
@@ -148,6 +153,115 @@ export function createAdminTradeBatchRouter(
         });
 
         res.status(200).json({ succeeded, failed });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/api/admin/trades/flagged",
+    authMiddleware,
+    adminMiddleware,
+    adminRateLimit,
+    validateRequest({ query: flaggedTradesQuerySchema }),
+    async (req: AuthRequest, res: Response, next) => {
+      try {
+        const { page, limit } = req.query as unknown as {
+          page: number;
+          limit: number;
+        };
+        const skip = (page - 1) * limit;
+
+        const [flags, totalFlags] = await Promise.all([
+          prisma.tradeFlag.findMany({
+            orderBy: { createdAt: "desc" },
+            skip,
+            take: limit,
+            select: {
+              id: true,
+              tradeId: true,
+              reason: true,
+              details: true,
+              createdAt: true,
+              trade: {
+                select: {
+                  id: true,
+                  tradeId: true,
+                  status: true,
+                  createdAt: true,
+                  updatedAt: true,
+                },
+              },
+            },
+          }),
+          prisma.tradeFlag.count(),
+        ]);
+
+        // Group flags by trade so each flagged trade is returned once with
+        // aggregate/anonymized reporter information (never reporter addresses).
+        const grouped = new Map<
+          string,
+          {
+            tradeId: string;
+            status: TradeStatus;
+            flagCount: number;
+            reasons: string[];
+            details: { reason: string; details: string; createdAt: Date }[];
+            createdAt: Date;
+            updatedAt: Date;
+            firstFlaggedAt: Date;
+            lastFlaggedAt: Date;
+          }
+        >();
+
+        for (const flag of flags) {
+          const key = flag.trade?.tradeId ?? String(flag.tradeId);
+          const existing = grouped.get(key);
+          const entry = {
+            reason: flag.reason,
+            details: flag.details,
+            createdAt: flag.createdAt,
+          };
+
+          if (!existing) {
+            grouped.set(key, {
+              tradeId: key,
+              status: flag.trade?.status ?? TradeStatus.CREATED,
+              flagCount: 1,
+              reasons: [flag.reason],
+              details: [entry],
+              createdAt: flag.trade?.createdAt ?? flag.createdAt,
+              updatedAt: flag.trade?.updatedAt ?? flag.createdAt,
+              firstFlaggedAt: flag.createdAt,
+              lastFlaggedAt: flag.createdAt,
+            });
+          } else {
+            existing.flagCount += 1;
+            if (!existing.reasons.includes(flag.reason)) {
+              existing.reasons.push(flag.reason);
+            }
+            existing.details.push(entry);
+            if (flag.createdAt < existing.firstFlaggedAt) {
+              existing.firstFlaggedAt = flag.createdAt;
+            }
+            if (flag.createdAt > existing.lastFlaggedAt) {
+              existing.lastFlaggedAt = flag.createdAt;
+            }
+          }
+        }
+
+        const flaggedTrades = Array.from(grouped.values());
+
+        res.status(200).json({
+          flaggedTrades,
+          pagination: {
+            page,
+            limit,
+            total: totalFlags,
+            totalPages: Math.ceil(totalFlags / limit),
+          },
+        });
       } catch (error) {
         next(error);
       }

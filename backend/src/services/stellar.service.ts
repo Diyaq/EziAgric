@@ -1,4 +1,5 @@
 import { Horizon, rpc, TransactionBuilder, BASE_FEE, StrKey, xdr, scValToNative } from '@stellar/stellar-sdk';
+import { SpanStatusCode } from '@opentelemetry/api';
 import { 
   horizonServer, 
   sorobanRpcClient, 
@@ -254,27 +255,57 @@ export class StellarService {
       xdr.ScVal.scvU64(xdr.Uint64.fromString(tradeId)),
     ]);
 
-    try {
-      const entry = await this.sorobanRpc.getContractData(
-        contractId,
-        tradeKey,
-        rpc.Durability.Persistent,
-      );
-      const scVal = extractContractDataScVal(entry);
-      if (!scVal) {
-        throw new StellarError({
-          code: "STELLAR_CONTRACT_DATA_NOT_FOUND",
-          message: "Soroban contract trade state was not found",
-          httpStatus: 404,
-          retryable: false,
+    return TracingHelper.withSpan(
+      "stellar.get_contract_trade_state",
+      async (span) => {
+        span.setAttributes({
+          "stellar.operation": "get_contract_trade_state",
+          "stellar.contract_id": contractId,
+          "stellar.trade_id": tradeId,
+          "stellar.network": this.networkPassphrase,
         });
-      }
 
-      return normalizeTradeState(scValToNative(scVal));
-    } catch (error) {
-      if (error instanceof StellarError) throw error;
-      throw classifyStellarServiceError(error);
-    }
+        try {
+          const entry = await this.sorobanRpc.getContractData(
+            contractId,
+            tradeKey,
+            rpc.Durability.Persistent,
+          );
+          const scVal = extractContractDataScVal(entry);
+          if (!scVal) {
+            span.setAttributes({ "stellar.outcome": "not_found" });
+            throw new StellarError({
+              code: "STELLAR_CONTRACT_DATA_NOT_FOUND",
+              message: "Soroban contract trade state was not found",
+              httpStatus: 404,
+              retryable: false,
+            });
+          }
+
+          const state = normalizeTradeState(scValToNative(scVal));
+          span.setAttributes({ "stellar.outcome": "success" });
+          return state;
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          span.setAttributes({
+            "stellar.outcome": "error",
+            "stellar.error": error instanceof Error ? error.message : String(error),
+          });
+          if (error instanceof StellarError) throw error;
+          throw classifyStellarServiceError(error);
+        }
+      },
+      {
+        attributes: {
+          "service.name": "stellar",
+          "operation.type": "external_service",
+        },
+      },
+    );
   }
 
 public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONFIG.symbol): Promise<string> {
@@ -331,10 +362,17 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
         } catch (error) {
           const status = (error as { response?: { status?: number } })?.response?.status;
           if (status === 404) {
+            span.setAttributes({ 'stellar.outcome': 'not_found' });
             return "0";
           }
 
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : 'Unknown error',
+          });
           span.setAttributes({
+            'stellar.outcome': 'error',
             'stellar.balance_found': false,
             'stellar.error': error instanceof Error ? error.message : 'Unknown error',
           });
@@ -357,61 +395,115 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
   }
 
   public async buildTransaction(sourceAccount: string, operations: xdr.Operation[]): Promise<string> {
-    const start = performance.now();
-    try {
-      // Load source account from Horizon to get sequence number
-      const account = await this.horizonServer.loadAccount(sourceAccount);
-      
-      // Create TransactionBuilder with source, fee, and network passphrase
-      const transactionBuilder = new TransactionBuilder(account, {
-        fee: BASE_FEE,
-        networkPassphrase: this.networkPassphrase,
-      });
-      
-      // Add all operations to builder
-      for (const operation of operations) {
-        transactionBuilder.addOperation(operation);
-      }
-      
-      // Set transaction timeout (180 seconds)
-      transactionBuilder.setTimeout(180);
-      
-      // Build and return transaction.toXDR() as base64 string
-      const transaction = transactionBuilder.build();
-      recordTransactionSubmission(
-        "build_transaction",
-        "success",
-        performance.now() - start,
-      );
-      return transaction.toXDR();
-    } catch (error: unknown) {
-      const outcome = classifySubmissionError(error);
-      recordTransactionSubmission(
-        "build_transaction",
-        outcome,
-        performance.now() - start,
-      );
-      const status =
-        error !== null &&
-        typeof error === "object" &&
-        "response" in error &&
-        error.response !== null &&
-        typeof error.response === "object" &&
-        "status" in error.response
-          ? (error.response as { status: unknown }).status
-          : undefined;
-      if (status === 404) {
-        appLogger.error({ error, sourceAccount }, "Source account not found");
-        throw new Error("Source account does not exist");
-      }
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('operation')) {
-        appLogger.error({ error }, "Invalid transaction operations");
-        throw new Error(`Invalid transaction operations: ${msg}`);
-      }
-      appLogger.error({ error }, "Failed to build transaction");
-      throw new Error(`Failed to build transaction: ${msg || 'Unknown error'}`);
-    }
+    return TracingHelper.withSpan(
+      "stellar.build_transaction",
+      async (span) => {
+        const start = performance.now();
+        span.setAttributes({
+          "stellar.operation": "build_transaction",
+          "stellar.network": this.networkPassphrase,
+          "stellar.operation_count": operations.length,
+        });
+
+        try {
+          // Load source account from Horizon to get sequence number
+          const account = await TracingHelper.withSpan(
+            "stellar.horizon.load_account",
+            async (loadSpan) => {
+              loadSpan.setAttributes({
+                "stellar.operation": "load_account",
+                "stellar.network": this.networkPassphrase,
+              });
+              try {
+                const result = await this.horizonServer.loadAccount(sourceAccount);
+                loadSpan.setAttributes({ "stellar.outcome": "success" });
+                return result;
+              } catch (error) {
+                loadSpan.recordException(error instanceof Error ? error : new Error(String(error)));
+                loadSpan.setStatus({
+                  code: SpanStatusCode.ERROR,
+                  message: error instanceof Error ? error.message : String(error),
+                });
+                loadSpan.setAttributes({ "stellar.outcome": "error" });
+                throw error;
+              }
+            },
+            {
+              attributes: {
+                "service.name": "stellar",
+                "operation.type": "external_service",
+              },
+            },
+          );
+
+          // Create TransactionBuilder with source, fee, and network passphrase
+          const transactionBuilder = new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: this.networkPassphrase,
+          });
+
+          // Add all operations to builder
+          for (const operation of operations) {
+            transactionBuilder.addOperation(operation);
+          }
+
+          // Set transaction timeout (180 seconds)
+          transactionBuilder.setTimeout(180);
+
+          // Build and return transaction.toXDR() as base64 string
+          const transaction = transactionBuilder.build();
+          recordTransactionSubmission(
+            "build_transaction",
+            "success",
+            performance.now() - start,
+          );
+          span.setAttributes({ "stellar.outcome": "success" });
+          return transaction.toXDR();
+        } catch (error: unknown) {
+          const outcome = classifySubmissionError(error);
+          recordTransactionSubmission(
+            "build_transaction",
+            outcome,
+            performance.now() - start,
+          );
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          span.setAttributes({
+            "stellar.outcome": outcome,
+            "stellar.error": error instanceof Error ? error.message : String(error),
+          });
+          const status =
+            error !== null &&
+            typeof error === "object" &&
+            "response" in error &&
+            error.response !== null &&
+            typeof error.response === "object" &&
+            "status" in error.response
+              ? (error.response as { status: unknown }).status
+              : undefined;
+          if (status === 404) {
+            appLogger.error({ error, sourceAccount }, "Source account not found");
+            throw new Error("Source account does not exist");
+          }
+          const msg = error instanceof Error ? error.message : String(error);
+          if (msg.includes('operation')) {
+            appLogger.error({ error }, "Invalid transaction operations");
+            throw new Error(`Invalid transaction operations: ${msg}`);
+          }
+          appLogger.error({ error }, "Failed to build transaction");
+          throw new Error(`Failed to build transaction: ${msg || 'Unknown error'}`);
+        }
+      },
+      {
+        attributes: {
+          "service.name": "stellar",
+          "operation.type": "external_service",
+        },
+      },
+    );
   }
 
   public async submitTransaction(signedXdr: string): Promise<rpc.Api.SendTransactionResponse> {
@@ -452,7 +544,36 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
             this.networkPassphrase,
           );
 
-          const response = await this.sorobanRpc.sendTransaction(transaction);
+          const response = await TracingHelper.withSpan(
+            "stellar.rpc.send_transaction",
+            async (rpcSpan) => {
+              rpcSpan.setAttributes({
+                "stellar.operation": "send_transaction",
+                "stellar.network": this.networkPassphrase,
+              });
+              try {
+                const result = await this.sorobanRpc.sendTransaction(transaction);
+                rpcSpan.setAttributes({
+                  "stellar.outcome": result?.status ?? "unknown",
+                });
+                return result;
+              } catch (error) {
+                rpcSpan.recordException(error instanceof Error ? error : new Error(String(error)));
+                rpcSpan.setStatus({
+                  code: SpanStatusCode.ERROR,
+                  message: error instanceof Error ? error.message : String(error),
+                });
+                rpcSpan.setAttributes({ "stellar.outcome": "error" });
+                throw error;
+              }
+            },
+            {
+              attributes: {
+                "service.name": "stellar",
+                "operation.type": "external_service",
+              },
+            },
+          );
 
           if (!response?.status) {
             recordTransactionSubmission(
@@ -461,6 +582,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
               performance.now() - start,
             );
             span.setAttributes({
+              "stellar.outcome": "rpc_error",
               "stellar.transaction.outcome": "rpc_error",
             });
             appLogger.error({
@@ -491,6 +613,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
               performance.now() - start,
             );
             span.setAttributes({
+              "stellar.outcome": "success",
               "stellar.transaction.outcome": "success",
               "stellar.transaction.hash": response.hash ?? "unknown",
             });
@@ -505,6 +628,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
               performance.now() - start,
             );
             span.setAttributes({
+              "stellar.outcome": "rpc_error",
               "stellar.transaction.outcome": "rpc_error",
               "stellar.transaction.hash": response.hash ?? "unknown",
               "stellar.error.category": classified.category,
@@ -529,6 +653,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
                 performance.now() - start,
               );
               span.setAttributes({
+                "stellar.outcome": "contract_panic",
                 "stellar.transaction.outcome": "contract_panic",
                 "stellar.transaction.hash": response.hash ?? "unknown",
                 "stellar.error.category": "contract_panic",
@@ -551,6 +676,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
               performance.now() - start,
             );
             span.setAttributes({
+              "stellar.outcome": "rpc_error",
               "stellar.transaction.outcome": "rpc_error",
               "stellar.transaction.hash": response.hash ?? "unknown",
               "stellar.error.category": "rpc_error",
@@ -573,6 +699,7 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
             performance.now() - start,
           );
           span.setAttributes({
+            "stellar.outcome": "success",
             "stellar.transaction.outcome": "success",
             "stellar.transaction.hash": response.hash ?? "unknown",
           });
@@ -591,10 +718,17 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
             );
           }
 
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
           span.setAttributes({
+            "stellar.outcome": outcome,
             "stellar.transaction.outcome": outcome,
             "stellar.error.category": classified.category,
             "stellar.error.retryable": classified.isRetryable,
+            "stellar.error": error instanceof Error ? error.message : String(error),
           });
 
           const msg = error instanceof Error ? error.message : String(error);
@@ -676,18 +810,80 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
   public async getTransactionStatus(
     txHash: string,
   ): Promise<"SUCCESS" | "FAILED" | "NOT_FOUND"> {
-    const response = await this.sorobanRpc.getTransaction(txHash);
-    if (response.status === "SUCCESS") return "SUCCESS";
-    if (response.status === "FAILED") return "FAILED";
-    return "NOT_FOUND";
+    return TracingHelper.withSpan(
+      "stellar.get_transaction_status",
+      async (span) => {
+        span.setAttributes({
+          "stellar.operation": "get_transaction_status",
+          "stellar.transaction.hash": txHash,
+          "stellar.network": this.networkPassphrase,
+        });
+
+        try {
+          const response = await this.sorobanRpc.getTransaction(txHash);
+          const status =
+            response.status === "SUCCESS"
+              ? "SUCCESS"
+              : response.status === "FAILED"
+                ? "FAILED"
+                : "NOT_FOUND";
+          span.setAttributes({ "stellar.outcome": status });
+          return status;
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          span.setAttributes({
+            "stellar.outcome": "error",
+            "stellar.error": error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
+      },
+      {
+        attributes: {
+          "service.name": "stellar",
+          "operation.type": "external_service",
+        },
+      },
+    );
   }
 
   public async loadAccount(publicKey: string): Promise<Horizon.AccountResponse> {
-    try {
-      return await this.horizonServer.loadAccount(publicKey);
-    } catch (error) {
-      throw classifyStellarServiceError(error);
-    }
+    return TracingHelper.withSpan(
+      "stellar.horizon.load_account",
+      async (span) => {
+        span.setAttributes({
+          "stellar.operation": "load_account",
+          "stellar.network": this.networkPassphrase,
+        });
+
+        try {
+          const account = await this.horizonServer.loadAccount(publicKey);
+          span.setAttributes({ "stellar.outcome": "success" });
+          return account;
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          span.setAttributes({
+            "stellar.outcome": "error",
+            "stellar.error": error instanceof Error ? error.message : String(error),
+          });
+          throw classifyStellarServiceError(error);
+        }
+      },
+      {
+        attributes: {
+          "service.name": "stellar",
+          "operation.type": "external_service",
+        },
+      },
+    );
   }
 
   public async findPaymentPath(params: {
@@ -695,14 +891,44 @@ public async getAccountBalance(publicKey: string, assetCode: string = TOKEN_CONF
     destinationAsset: any;
     destinationAmount: string;
   }): Promise<any[]> {
-    try {
-      const result = await this.horizonServer
-        .strictReceivePaths(params.sourceAssets, params.destinationAsset, params.destinationAmount)
-        .call();
-      return result.records;
-    } catch (error) {
-      throw classifyStellarServiceError(error);
-    }
+    return TracingHelper.withSpan(
+      "stellar.horizon.find_payment_path",
+      async (span) => {
+        span.setAttributes({
+          "stellar.operation": "find_payment_path",
+          "stellar.network": this.networkPassphrase,
+          "stellar.destination_amount": params.destinationAmount,
+        });
+
+        try {
+          const result = await this.horizonServer
+            .strictReceivePaths(params.sourceAssets, params.destinationAsset, params.destinationAmount)
+            .call();
+          span.setAttributes({
+            "stellar.outcome": "success",
+            "stellar.path_count": result.records.length,
+          });
+          return result.records;
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : new Error(String(error)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          span.setAttributes({
+            "stellar.outcome": "error",
+            "stellar.error": error instanceof Error ? error.message : String(error),
+          });
+          throw classifyStellarServiceError(error);
+        }
+      },
+      {
+        attributes: {
+          "service.name": "stellar",
+          "operation.type": "external_service",
+        },
+      },
+    );
   }
 
   public buildStrictSendOp(params: {

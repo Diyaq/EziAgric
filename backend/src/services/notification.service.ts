@@ -44,11 +44,18 @@ async function getPreferences(userId: string): Promise<NotificationPreferences> 
   };
 }
 
+export interface NotificationMetadata {
+  tradeId?: string;
+  disputeId?: string;
+  [key: string]: unknown;
+}
+
 async function deliver(
   userId: string,
   title: string,
   body: string,
   dedupeKey: string,
+  metadata?: NotificationMetadata,
 ): Promise<void> {
   const prefs = await getPreferences(userId);
 
@@ -59,9 +66,11 @@ async function deliver(
         title,
         body,
         dedupeKey,
+        ...(metadata ? { metadata } : {}),
       },
     });
   }
+=======
 
   if (prefs.sms) {
     const user = await prisma.user.findUnique({
@@ -153,7 +162,123 @@ export async function sendTradeExpiryWarnings(tradeId: string): Promise<void> {
         `Trade expiring in ${hours}h`,
         `Your trade ${trade.id} will expire in ${hours} hours and become eligible for an expiry refund.`,
         dedupeKey,
+        { tradeId: trade.id, window },
       );
     }
+  }
+}
+
+/**
+ * Creates in-app notifications for a trade state change.
+ *
+ * Emits one notification per affected party (buyer and seller) with a stable
+ * dedupeKey so repeated state transitions do not produce duplicates.
+ */
+export async function notifyTradeStateChange(
+  tradeId: string,
+  newState: string,
+  previousState?: string,
+): Promise<void> {
+  const trade = await prisma.trade.findUnique({
+    where: { id: tradeId },
+    select: {
+      id: true,
+      buyerId: true,
+      sellerId: true,
+    },
+  });
+
+  if (!trade) {
+    return;
+  }
+
+  const transition = previousState
+    ? `${previousState} -> ${newState}`
+    : newState;
+
+  const parties: Array<{ userId: string; role: 'buyer' | 'seller' }> = [
+    { userId: trade.buyerId, role: 'buyer' },
+    { userId: trade.sellerId, role: 'seller' },
+  ];
+
+  for (const party of parties) {
+    const dedupeKey = `trade-state:${trade.id}:${party.role}:${newState}`;
+
+    const existing = await prisma.notification.findUnique({
+      where: { dedupeKey },
+      select: { id: true },
+    });
+
+    if (existing) {
+      continue;
+    }
+
+    await deliver(
+      party.userId,
+      `Trade ${newState}`,
+      `Your trade ${trade.id} changed state (${transition}).`,
+      dedupeKey,
+      { tradeId: trade.id, state: newState, previousState },
+    );
+  }
+}
+
+/**
+ * Creates in-app notifications for a dispute update.
+ *
+ * Notifies the dispute's trade parties (buyer and seller) with a stable
+ * dedupeKey derived from the dispute id and the update status.
+ */
+export async function notifyDisputeUpdate(
+  disputeId: string,
+  status: string,
+  message?: string,
+): Promise<void> {
+  const dispute = await prisma.dispute.findUnique({
+    where: { id: disputeId },
+    select: {
+      id: true,
+      tradeId: true,
+      trade: {
+        select: {
+          buyerId: true,
+          sellerId: true,
+        },
+      },
+    },
+  });
+
+  if (!dispute || !dispute.trade) {
+    return;
+  }
+
+  const parties: Array<{ userId: string; role: 'buyer' | 'seller' }> = [
+    { userId: dispute.trade.buyerId, role: 'buyer' },
+    { userId: dispute.trade.sellerId, role: 'seller' },
+  ];
+
+  const body =
+    message ??
+    `Dispute ${dispute.id} for trade ${dispute.tradeId} is now ${status}.`;
+
+  for (const party of parties) {
+    const dedupeKey = `dispute-update:${dispute.id}:${party.role}:${status}`;
+
+    const existing = await prisma.notification.findUnique({
+      where: { dedupeKey },
+      select: { id: true },
+    });
+
+    if (existing) {
+      continue;
+    }
+
+    await deliver(
+      party.userId,
+      `Dispute ${status}`,
+      body,
+      dedupeKey,
+      { disputeId: dispute.id, tradeId: dispute.tradeId, status },
+    );
   }
 }

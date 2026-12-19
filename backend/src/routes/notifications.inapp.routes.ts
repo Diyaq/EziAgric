@@ -148,7 +148,7 @@ export function createNotificationsRouter(prisma: PrismaClient = defaultPrisma) 
     },
   );
 
-  router.post(
+  router.patch(
     "/notifications/read-all",
     authMiddleware,
     async (req: AuthRequest, res: Response, next) => {

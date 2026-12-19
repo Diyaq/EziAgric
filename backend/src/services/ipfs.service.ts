@@ -4,6 +4,7 @@ import { getPinataClient } from "../config/ipfs";
 import { retryAsync } from "../lib/retry";
 import { appLogger } from "../middleware/logger";
 import { TracingHelper } from "../config/tracing";
+import { SpanStatusCode } from "@opentelemetry/api";
 import { env } from "../config/env";
 import {
   CircuitBreaker,
@@ -149,7 +150,7 @@ export class IPFSService {
      * Upload a file buffer to IPFS via Pinata and pin it.
      * @returns The IPFS CID string
      */
-    async uploadFile(buffer: Buffer, filename: string): Promise<string> {
+    async uploadFile(buffer: Buffer, filename: string, tradeId?: string): Promise<string> {
         try {
           return await this.pinataCircuit.call(async () => {
             const pinata = getPinataClient();
@@ -161,6 +162,7 @@ export class IPFSService {
                         'ipfs.operation': 'upload_file',
                         'ipfs.filename': filename,
                         'ipfs.file_size': buffer.length,
+                        ...(tradeId ? { 'trade_id': tradeId } : {}),
                     });
 
                     const stream = Readable.from(buffer) as unknown as NodeJS.ReadableStream & { path: string };
@@ -201,13 +203,16 @@ export class IPFSService {
 
                         return result.IpfsHash;
                     } catch (err) {
+                        const errorMessage = err instanceof Error ? err.message : 'Unknown error';
                         span.setAttributes({
                             'ipfs.upload_success': false,
-                            'ipfs.error': err instanceof Error ? err.message : 'Unknown error',
+                            'ipfs.error': errorMessage,
                         });
+                        span.recordException(err instanceof Error ? err : new Error(errorMessage));
+                        span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage });
 
                         TracingHelper.addEvent('ipfs_upload_error', { 
-                            error: err instanceof Error ? err.message : 'Unknown error',
+                            error: errorMessage,
                             filename 
                         });
 
@@ -219,6 +224,7 @@ export class IPFSService {
                     attributes: {
                         'service.name': 'ipfs',
                         'operation.type': 'external_service',
+                        ...(tradeId ? { 'trade_id': tradeId } : {}),
                     }
                 }
             );
@@ -272,16 +278,54 @@ export class IPFSService {
         lowResBuffer: Buffer,
         thumbnailBuffer: Buffer,
         baseName: string,
+        tradeId?: string,
     ): Promise<DerivedEvidenceAssets> {
-        const lowResCid = await this.uploadFile(lowResBuffer, `${baseName}-480p.mp4`);
-        const thumbnailCid = await this.uploadFile(thumbnailBuffer, `${baseName}-thumb.jpg`);
+        return TracingHelper.withSpan(
+            "ipfs.pin_derived_evidence_assets",
+            async (span) => {
+                span.setAttributes({
+                    'ipfs.operation': 'pin_derived_evidence_assets',
+                    'ipfs.base_name': baseName,
+                    'ipfs.low_res_file_size': lowResBuffer.length,
+                    'ipfs.thumbnail_file_size': thumbnailBuffer.length,
+                    ...(tradeId ? { 'trade_id': tradeId } : {}),
+                });
 
-        appLogger.info(
-            { lowResCid, thumbnailCid, baseName },
-            "[IPFSService] Derived evidence assets pinned",
+                try {
+                    const lowResCid = await this.uploadFile(lowResBuffer, `${baseName}-480p.mp4`, tradeId);
+                    const thumbnailCid = await this.uploadFile(thumbnailBuffer, `${baseName}-thumb.jpg`, tradeId);
+
+                    span.setAttributes({
+                        'ipfs.low_res_cid': lowResCid,
+                        'ipfs.thumbnail_cid': thumbnailCid,
+                        'ipfs.upload_success': true,
+                    });
+
+                    appLogger.info(
+                        { lowResCid, thumbnailCid, baseName },
+                        "[IPFSService] Derived evidence assets pinned",
+                    );
+
+                    return { lowResCid, thumbnailCid };
+                } catch (err) {
+                    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+                    span.setAttributes({
+                        'ipfs.upload_success': false,
+                        'ipfs.error': errorMessage,
+                    });
+                    span.recordException(err instanceof Error ? err : new Error(errorMessage));
+                    span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage });
+                    throw err;
+                }
+            },
+            {
+                attributes: {
+                    'service.name': 'ipfs',
+                    'operation.type': 'external_service',
+                    ...(tradeId ? { 'trade_id': tradeId } : {}),
+                },
+            },
         );
-
-        return { lowResCid, thumbnailCid };
     }
 
     /**

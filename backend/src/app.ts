@@ -31,6 +31,7 @@ import {
   apiVersionMiddleware,
   API_VERSION,
 } from "./middleware/apiVersion.middleware";
+import { startTradeExpiryJob } from "./jobs/tradeExpiryJob";
 
 /** Parse the CORS_ORIGINS env var into a usable allowlist.
  *  Value should be a comma-separated list of allowed origins, e.g.:
@@ -212,6 +213,13 @@ export function createApp(isShuttingDown?: () => boolean): express.Application {
 
   // Initial registration
   app.use(errorHandler);
+
+  // Start the trade expiry background job once per process, outside tests.
+  // Heartbeats are recorded under JobType.TRADE_EXPIRY so GET /health/jobs
+  // reports its status.
+  if (env.NODE_ENV !== "test") {
+    startTradeExpiryJob();
+  }
 
   return app;
 }
