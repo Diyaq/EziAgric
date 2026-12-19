@@ -96,7 +96,10 @@ export type TradeListFilters = {
   sort?: string;
 };
 
-type TradeDatabase = Pick<PrismaClient, "trade" | "dispute" | "disputeCategory"> &
+type TradeDatabase = Pick<
+  PrismaClient,
+  "trade" | "dispute" | "disputeCategory" | "tradeFlag"
+> &
   Partial<Pick<PrismaClient, "userWatchlist" | "listing">>;
 
 export class TradeAccessDeniedError extends Error {
@@ -120,6 +123,35 @@ export class DisputeCategoryValidationError extends Error {
   constructor(category: string | number) {
     super(`Invalid dispute category: ${category}`);
     this.name = "DisputeCategoryValidationError";
+  }
+}
+
+export type TradeFlagReason =
+  | "fraud"
+  | "price_manipulation"
+  | "fake_listing"
+  | "other";
+
+export interface FlagTradeInput {
+  reason: TradeFlagReason;
+  details: string;
+}
+
+export class TradeNotFoundError extends Error {
+  status = 404;
+
+  constructor(id: string) {
+    super(`Trade not found: ${id}`);
+    this.name = "TradeNotFoundError";
+  }
+}
+
+export class TradeAlreadyFlaggedError extends Error {
+  status = 409;
+
+  constructor() {
+    super("Trade has already been flagged by this user");
+    this.name = "TradeAlreadyFlaggedError";
   }
 }
 
@@ -461,6 +493,128 @@ export class TradeService {
     }
 
     return categoryRecord.id;
+  }
+
+  /**
+   * Flag a trade for moderation. One flag per reporter per trade; duplicate
+   * flags surface as a 409 conflict. Reporter identity is stored for audit
+   * purposes but never exposed to trade participants.
+   */
+  async flagTrade(
+    tradeId: string,
+    reporterAddress: string,
+    input: FlagTradeInput,
+  ) {
+    const numericId = Number(tradeId);
+    const orConditions: Prisma.TradeWhereInput[] = [{ tradeId }];
+    if (Number.isInteger(numericId) && numericId > 0) {
+      orConditions.push({ id: numericId });
+    }
+
+    const trade = await this.prisma.trade.findFirst({
+      where: { OR: orConditions },
+      select: { id: true, tradeId: true },
+    });
+
+    if (!trade) {
+      throw new TradeNotFoundError(tradeId);
+    }
+
+    const reporter = reporterAddress.toLowerCase();
+
+    try {
+      const flag = await this.prisma.tradeFlag.create({
+        data: {
+          tradeId: trade.tradeId,
+          reporterAddress: reporter,
+          reason: input.reason,
+          details: input.details,
+        },
+      });
+
+      return {
+        id: flag.id,
+        tradeId: flag.tradeId,
+        reason: flag.reason,
+        details: flag.details,
+        createdAt: flag.createdAt,
+      };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        throw new TradeAlreadyFlaggedError();
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * List flagged trades for the admin moderation queue. Reporter addresses are
+   * deliberately omitted from the returned shape.
+   */
+  async listFlaggedTrades(filters: { page?: number; limit?: number } = {}) {
+    const page = Math.max(1, filters.page ?? 1);
+    const limit = Math.min(100, Math.max(1, filters.limit ?? 20));
+    const skip = (page - 1) * limit;
+
+    const [flags, total] = await Promise.all([
+      this.prisma.tradeFlag.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take: limit,
+        include: {
+          trade: true,
+        },
+      }),
+      this.prisma.tradeFlag.count(),
+    ]);
+
+    const grouped = new Map<
+      string,
+      {
+        trade: (typeof flags)[number]["trade"];
+        flagCount: number;
+        reasons: Set<string>;
+        latestFlagAt: Date;
+      }
+    >();
+
+    for (const flag of flags) {
+      const existing = grouped.get(flag.tradeId);
+      if (existing) {
+        existing.flagCount += 1;
+        existing.reasons.add(flag.reason);
+        if (flag.createdAt > existing.latestFlagAt) {
+          existing.latestFlagAt = flag.createdAt;
+        }
+      } else {
+        grouped.set(flag.tradeId, {
+          trade: flag.trade,
+          flagCount: 1,
+          reasons: new Set([flag.reason]),
+          latestFlagAt: flag.createdAt,
+        });
+      }
+    }
+
+    const items = Array.from(grouped.values()).map((entry) => ({
+      ...serializeTrade(entry.trade),
+      flagCount: entry.flagCount,
+      reasons: Array.from(entry.reasons),
+      latestFlagAt: entry.latestFlagAt,
+    }));
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
   }
 
   /** Alias for listUserTrades — used by trade.controller.test.ts */

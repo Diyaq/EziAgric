@@ -122,6 +122,7 @@ cd mobile && npm test -- --updateSnapshot
 ```
 
 Review all snapshot changes in PRs to ensure they reflect intended UI changes. Commit updated snapshots alongside code changes.
+
 # Contributing to EziAgric
 
 ## Picking up an issue (Drips Wave)
@@ -171,6 +172,54 @@ npx commitlint --from origin/main --to HEAD --verbose
 See the [testing guide](docs/testing-guide.md) for how to set up the test
 environment, run unit, integration, E2E and contract tests, and interpret CI
 output.
+
+## Secret scanning (pre-commit hooks)
+
+Hardcoded secrets (API keys, private keys, JWT secrets) must never reach the
+remote. The repository uses [`gitleaks`](https://github.com/gitleaks/gitleaks)
+as a pre-commit hook via the [pre-commit](https://pre-commit.com/) framework,
+configured in `.pre-commit-config.yaml` with custom rules in `.gitleaks.toml`
+(including Stellar private keys and Supabase service role keys).
+
+### Installing the hooks
+
+Install the hooks once per clone, either with the pre-commit framework:
+
+```sh
+pip install pre-commit
+pre-commit install
+```
+
+or with the repository helper script:
+
+```sh
+./scripts/install-git-hooks.sh
+```
+
+After installation, `gitleaks` runs automatically on staged changes and blocks
+the commit when a secret is detected.
+
+### Running gitleaks manually
+
+To scan your staged changes before committing:
+
+```sh
+gitleaks protect --staged --config .gitleaks.toml
+```
+
+To scan the whole working tree:
+
+```sh
+gitleaks detect --config .gitleaks.toml
+```
+
+### Handling false positives
+
+If `gitleaks` flags a false positive (for example a test fixture), add an
+allowlist entry to `.gitleaks.toml` — a path, regex or commit allowlist — with a
+short comment explaining why it is safe. Do not disable the hook or bypass it
+with `--no-verify`; if a real secret was committed, rotate the credential
+immediately and remove it from history.
 
 ## Pull requests
 

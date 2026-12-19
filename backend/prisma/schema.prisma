@@ -79,6 +79,14 @@ enum ListingStatus {
   Sold
 }
 
+/// Reason code supplied when a user flags a trade for moderation review.
+enum TradeFlagReason {
+  fraud
+  price_manipulation
+  fake_listing
+  other
+}
+
 /// User model representing a participant in the Amana platform
 /// - walletAddress: Stellar wallet address (stored as lowercase for consistency)
 /// - displayName: User's display name
@@ -90,12 +98,17 @@ model User {
   displayName     String           @db.VarChar(255)
   /// Optional E.164 phone number used for SMS notifications
   phoneNumber     String?          @db.VarChar(32)
+  /// Account status managed by admins (e.g. "active", "suspended").
+  status          String           @default("active") @db.VarChar(32)
+  /// KYC verification status managed by admins (e.g. "unverified", "pending", "verified", "rejected").
+  kycStatus       String           @default("unverified") @db.VarChar(32)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
   // Relations
   tradesBought    Trade[]          @relation("buyer")
   tradesSold      Trade[]          @relation("seller")
+  flags           TradeFlag[]
   initiatedDisputes Dispute[]      @relation("initiator")
   vaults          Vault[]
   goals           Goal[]
@@ -150,6 +163,7 @@ model Trade {
   notes           TradeNote[]
   watchlistEntries UserWatchlist[]
   releaseMilestones EscrowReleaseMilestone[]
+  flags           TradeFlag[]
 
   @@index([tradeId])
   @@index([buyerAddress])
@@ -157,6 +171,24 @@ model Trade {
   @@index([status])
   @@index([buyerAddress, status, createdAt])
   @@index([sellerAddress, status, createdAt])
+}
+
+/// TradeFlag records a user's report of a suspicious trade for admin moderation.
+/// The unique constraint enforces one flag per user per trade.
+model TradeFlag {
+  id              Int             @id @default(autoincrement())
+  tradeId         String          @db.VarChar(255)
+  reporterAddress String          @db.VarChar(255)
+  reason          TradeFlagReason
+  details         String          @db.Text
+  createdAt       DateTime        @default(now())
+
+  trade    Trade @relation(fields: [tradeId], references: [tradeId], onDelete: Cascade)
+  reporter User  @relation(fields: [reporterAddress], references: [walletAddress], onDelete: Cascade)
+
+  @@unique([tradeId, reporterAddress])
+  @@index([tradeId])
+  @@index([createdAt])
 }
 
 /// TradeTemplate stores a user's reusable trade terms. The buyer is always the
