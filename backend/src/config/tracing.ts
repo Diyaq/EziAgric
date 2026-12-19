@@ -145,9 +145,15 @@ export class TailBasedSampler {
       };
     }
 
-    // Always keep error spans (http.status_code >= 400, or explicit error attribute)
+    // Always keep error spans (http.status_code >= 400, explicit error attribute,
+    // or any service-level span that recorded an exception)
     const statusCode = Number(attributes['http.status_code'] ?? 0);
-    if (statusCode >= 400 || attributes['error'] === true) {
+    if (
+      statusCode >= 400 ||
+      attributes['error'] === true ||
+      attributes['error.message'] !== undefined ||
+      attributes['otel.status_code'] === 'ERROR'
+    ) {
       return {
         decision: SamplingDecision.RECORD_AND_SAMPLED,
         attributes: { 'sampling.rule': 'error' },
@@ -219,7 +225,11 @@ function buildSdk() {
 
   const exporters: any[] = [];
 
-  if (env.JAEGER_ENDPOINT || env.NODE_ENV === 'production') {
+  // Jaeger/Tempo verification in dev: set JAEGER_ENDPOINT (e.g.
+  // http://localhost:14268/api/traces) or TRACE_EXPORT_ENABLED=true to export
+  // service-level spans locally without running in production mode.
+  const traceExportEnabled = process.env.TRACE_EXPORT_ENABLED === 'true';
+  if (env.JAEGER_ENDPOINT || env.NODE_ENV === 'production' || traceExportEnabled) {
     exporters.push(new JaegerExporter({
       endpoint: env.JAEGER_ENDPOINT || 'http://localhost:14268/api/traces',
     }));
@@ -296,11 +306,7 @@ export class TracingHelper {
       span.setStatus({ code: SpanStatusCode.OK });
       return result;
     } catch (error) {
-      span.recordException(error as Error);
-      span.setStatus({ 
-        code: SpanStatusCode.ERROR, 
-        message: error instanceof Error ? error.message : 'Unknown error' 
-      });
+      recordSpanError(span, error);
       throw error;
     } finally {
       span.end();
@@ -328,11 +334,7 @@ export class TracingHelper {
       span.setStatus({ code: SpanStatusCode.OK });
       return result;
     } catch (error) {
-      span.recordException(error as Error);
-      span.setStatus({ 
-        code: SpanStatusCode.ERROR, 
-        message: error instanceof Error ? error.message : 'Unknown error' 
-      });
+      recordSpanError(span, error);
       throw error;
     } finally {
       span.end();
@@ -365,13 +367,39 @@ export class TracingHelper {
   static recordException(error: Error): void {
     const activeSpan = trace.getActiveSpan();
     if (activeSpan) {
-      activeSpan.recordException(error);
-      activeSpan.setStatus({ 
-        code: SpanStatusCode.ERROR, 
-        message: error.message 
-      });
+      recordSpanError(activeSpan, error);
     }
   }
+
+  /**
+   * Convenience helper: record an error on the current active span.
+   * Accepts unknown values (e.g. from catch blocks) and normalizes them.
+   */
+  static recordError(error: unknown, attributes?: Record<string, string | number | boolean>): void {
+    const activeSpan = trace.getActiveSpan();
+    if (!activeSpan) return;
+    if (attributes) activeSpan.setAttributes(attributes);
+    recordSpanError(activeSpan, error);
+  }
+}
+
+/**
+ * Records an exception (message + stack) on a span and marks it as ERROR.
+ * `span.recordException` captures the stack trace as a span event; we also
+ * set explicit attributes so error spans are easy to query in Jaeger/Tempo.
+ */
+function recordSpanError(span: Span, error: unknown): void {
+  const err = error instanceof Error ? error : new Error(String(error));
+  span.recordException(err);
+  span.setAttributes({
+    'error': true,
+    'error.message': err.message,
+    ...(err.stack ? { 'error.stack': err.stack } : {}),
+  });
+  span.setStatus({
+    code: SpanStatusCode.ERROR,
+    message: err.message || 'Unknown error',
+  });
 }
 
 // Graceful shutdown
