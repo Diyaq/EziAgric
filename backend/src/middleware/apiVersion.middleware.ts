@@ -37,6 +37,8 @@ export const PUBLIC_API_BASE_PATHS: readonly string[] = [
   "/goals",
   "/disputes",
   "/dispute-categories",
+  "/commodities",
+  "/listings",
   "/stellar",
   "/contract",
   "/treasury",

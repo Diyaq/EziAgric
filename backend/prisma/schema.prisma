@@ -254,6 +254,54 @@ model DisputeCategory {
   @@index([isActive])
 }
 
+enum ListingStatus {
+  ACTIVE
+  SOLD
+  EXPIRED
+  REMOVED
+}
+
+/// CommodityCategory is the curated marketplace taxonomy (Grains > Maize).
+/// Rows are seeded by migration; top-level categories have no parent.
+model CommodityCategory {
+  id        Int                 @id @default(autoincrement())
+  name      String              @db.VarChar(100)
+  slug      String              @unique @db.VarChar(100)
+  parentId  Int?
+  createdAt DateTime            @default(now())
+
+  parent    CommodityCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  CommodityCategory[] @relation("CategoryTree")
+  listings  Listing[]
+
+  @@index([parentId])
+}
+
+/// Listing is a seller's marketplace offer.
+/// - sellerAddress: Wallet address of the seller (stored as lowercase)
+/// - photos: Public gateway URLs of the uploaded photos
+model Listing {
+  id            String        @id @default(uuid())
+  sellerAddress String        @db.VarChar(255)
+  commodity     String        @db.VarChar(100)
+  categoryId    Int?
+  region        String        @db.VarChar(100)
+  quantity      Decimal       @db.Decimal(20, 4)
+  unit          String        @db.VarChar(50)
+  pricePerUnit  Decimal       @db.Decimal(20, 4)
+  description   String?       @db.Text
+  photos        String[]
+  status        ListingStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  category CommodityCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([categoryId])
+  @@index([sellerAddress])
+  @@index([status, createdAt])
+}
+
 /// Dispute model representing a dispute on a trade
 /// - tradeId: Reference to the associated trade
 /// - initiator: Wallet address of the user initiating the dispute (stored as lowercase)
