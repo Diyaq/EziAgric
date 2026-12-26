@@ -122,6 +122,7 @@ cd mobile && npm test -- --updateSnapshot
 ```
 
 Review all snapshot changes in PRs to ensure they reflect intended UI changes. Commit updated snapshots alongside code changes.
+
 # Contributing to EziAgric
 
 ## Picking up an issue (Drips Wave)
@@ -165,6 +166,12 @@ messages. To validate locally before pushing:
 ```sh
 npx commitlint --from origin/main --to HEAD --verbose
 ```
+
+## Testing
+
+See the [testing guide](docs/testing-guide.md) for how to set up the test
+environment, run unit, integration, E2E and contract tests, and interpret CI
+output.
 
 ## Secret scanning (pre-commit hooks)
 

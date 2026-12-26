@@ -188,6 +188,59 @@ export interface AdminBatchStatusResponse {
   failed: { tradeId: string; reason: string }[];
 }
 
+export interface AdminBatchComplianceFlagResponse {
+  flagged: string[];
+  failed: { tradeId: string; reason: string }[];
+}
+
+export interface AdminBatchCloseExpiredResponse {
+  closed: string[];
+  failed: { tradeId: string; reason: string }[];
+}
+
+/** Minimal trade shape needed to serialize a CSV export client-side. */
+export interface AdminTradeExportRow {
+  id: string;
+  status?: string;
+  amount?: string | number;
+  buyerAddress?: string;
+  sellerAddress?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+const CSV_COLUMNS = [
+  "id",
+  "status",
+  "amount",
+  "buyerAddress",
+  "sellerAddress",
+  "createdAt",
+] as const;
+
+function escapeCsvValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  const raw = typeof value === "string" ? value : String(value);
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+/**
+ * Serialize selected trades to CSV entirely on the client.
+ *
+ * Kept here (rather than in the screen) so the column set and escaping rules
+ * stay consistent wherever an admin export is offered.
+ */
+export function serializeTradesCsv(rows: AdminTradeExportRow[]): string {
+  const header = CSV_COLUMNS.join(",");
+  const lines = rows.map((row) =>
+    CSV_COLUMNS.map((column) => escapeCsvValue(row[column])).join(","),
+  );
+  return [header, ...lines].join("\r\n");
+}
+
 export interface AdminAuthClaims {
   walletAddress: string;
   tokenId: string;
@@ -458,6 +511,36 @@ export const adminApi = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+
+    /** Flag many trades for compliance review in a single request. */
+    batchFlagCompliance: (
+      token: string,
+      body: { tradeIds: string[]; reason?: string },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminBatchComplianceFlagResponse>(
+        "/admin/trades/batch/compliance-flag",
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+
+    /** Close many expired trades in a single request. */
+    batchCloseExpired: (
+      token: string,
+      body: { tradeIds: string[] },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminBatchCloseExpiredResponse>(
+        "/admin/trades/batch/close-expired",
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+
+    /**
+     * Export the given trades as CSV. Serialization happens client-side so the
+     * export works for any selection the table currently holds.
+     */
+    exportCsv: (rows: AdminTradeExportRow[]): string => serializeTradesCsv(rows),
 
     flagged: (
       token: string,
