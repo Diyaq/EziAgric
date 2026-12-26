@@ -59,6 +59,7 @@ const IMPLEMENTED_ROUTES = [
   "/dispute-categories/{id}",
   "/trades",
   "/trades/stats",
+  "/trades/export.csv",
   "/trades/{id}",
   "/trades/{id}/deposit",
   "/trades/{id}/confirm",

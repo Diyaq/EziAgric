@@ -69,6 +69,9 @@ export const createTradeInputSchema = z
     buyerLossBps: lossBps.optional(),
     sellerLossBps: lossBps.optional(),
     description: z.string().optional(),
+    commodity: z.string().trim().max(100).optional(),
+    quantity: z.string().trim().max(50).optional(),
+    unit: z.string().trim().max(50).optional(),
   })
   .superRefine((data, ctx) => {
     const buyer = data.buyerLossBps ?? DEFAULT_LOSS_BPS;

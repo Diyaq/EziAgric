@@ -26,6 +26,9 @@ interface CreateTradeBody {
   amountUsdc?: unknown;
   buyerLossBps?: unknown;
   sellerLossBps?: unknown;
+  commodity?: string;
+  quantity?: string;
+  unit?: string;
 }
 
 function parseAdminPubkeys(): Set<string> {
@@ -69,7 +72,8 @@ export class TradeController {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid buyer wallet address", 400);
       }
 
-      const { amountUsdc, buyerLossBps, sellerLossBps, ...body } = req.body as CreateTradeBody;
+      const { amountUsdc, buyerLossBps, sellerLossBps, commodity, quantity, unit, ...body } =
+        req.body as CreateTradeBody;
       // `sellers` is already shape- and sum-checked by `createTradeSchema`. The
       // first seller leads: it is the trade's `sellerAddress` everywhere else.
       const sellers = body.sellers as SellerShareInput[] | undefined;
@@ -139,6 +143,9 @@ export class TradeController {
         amountUsdc: normalizedAmountUsdc,
         buyerLossBps: buyerBps,
         sellerLossBps: sellerBps,
+        commodity,
+        quantity,
+        unit,
       });
 
       return res.status(201).json({ tradeId, unsignedXdr });

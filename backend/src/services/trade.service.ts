@@ -89,6 +89,9 @@ export interface CreatePendingTradeInput {
   amountUsdc: string;
   buyerLossBps: number;
   sellerLossBps: number;
+  commodity?: string;
+  quantity?: string;
+  unit?: string;
 }
 
 export type TradeListFilters = {

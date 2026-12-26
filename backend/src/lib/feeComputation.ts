@@ -53,6 +53,9 @@ import {
   divideWithPolicy,
 } from "./money";
 
+/** Default platform fee (1%) the contract deducts on settlement. */
+export const PLATFORM_FEE_BPS = 100;
+
 export type TradeOutcome =
   | "release"
   | "refund"

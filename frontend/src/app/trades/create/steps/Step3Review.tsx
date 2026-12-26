@@ -100,6 +100,9 @@ export default function Step3Review() {
       amountUsdc,
       buyerLossBps,
       sellerLossBps,
+      commodity: data.commodity,
+      quantity: data.quantity,
+      unit: data.unit,
     };
     const parsed = createTradeInputSchema.safeParse(payload);
     if (!parsed.success) {

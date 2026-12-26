@@ -3,6 +3,7 @@ import { EventType, ParsedEvent, EVENT_TO_STATUS } from "../types/events";
 import { appLogger } from "../middleware/logger";
 import { webhookService } from "./webhook.service";
 import { logEscrowEvent } from "../lib/escrowAudit";
+import { PLATFORM_FEE_BPS } from "../lib/feeComputation";
 import {
   recordTradeFunnelEvent,
   recordTimeToFund,
@@ -27,7 +28,6 @@ const VALID_PREDECESSORS: Partial<Record<EventType, TradeStatus[]>> = {
   [EventType.DisputeResolved]: [TradeStatus.DISPUTED],
 };
 
-const PLATFORM_FEE_BPS = 100; // 1% platform fee taken on-chain
 const BPS_DENOMINATOR = 10_000;
 
 /**
@@ -108,6 +108,7 @@ async function applyStatusTransition(
     return;
   }
 
+  const status = EVENT_TO_STATUS[event.eventType];
   const result = await tx.trade.updateMany({
     where: {
       tradeId: event.tradeId,
@@ -115,9 +116,10 @@ async function applyStatusTransition(
       version: existing.version,
     },
     data: {
-      status: EVENT_TO_STATUS[event.eventType],
+      status,
       version: { increment: 1 },
       updatedAt: new Date(),
+      ...(status === TradeStatus.COMPLETED ? { completedAt: new Date() } : {}),
     },
   });
 

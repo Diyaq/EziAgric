@@ -36,12 +36,18 @@ Supports `Idempotency-Key` (see [overview.md](./overview.md#idempotency)).
   "sellerAddress": "GBBB...C4",
   "amountUsdc": "125.1234567",
   "buyerLossBps": 5000,
-  "sellerLossBps": 5000
+  "sellerLossBps": 5000,
+  "commodity": "Maize",
+  "quantity": "500",
+  "unit": "kg"
 }
 ```
 
 `buyerLossBps` / `sellerLossBps` are basis points (0-10000) describing how a
 dispute loss would be split between the two parties.
+
+`commodity`, `quantity` and `unit` are optional strings. They are stored
+off-chain only and appear in the [CSV export](#export-completed-trades).
 
 **Several sellers**
 
@@ -121,6 +127,33 @@ Paginated list of trades where the caller is buyer or one of the sellers. See
 Response shape is intentionally open-ended (`additionalProperties: true` in
 the OpenAPI spec) since new aggregates get added over time; treat unknown
 fields as forward-compatible additions.
+
+## Export completed trades
+
+`GET /trades/export.csv`
+
+Streams a CSV of every `COMPLETED` trade where the caller is buyer or seller,
+newest first, as an attachment named `trades-YYYY-MM-DD.csv` (today's UTC
+date).
+
+**Query parameters**
+
+| Param | Type | Notes |
+|---|---|---|
+| `from` | date | Earliest settlement date, `YYYY-MM-DD` or ISO 8601 datetime |
+| `to` | date | Latest settlement date; a plain date includes that whole UTC day |
+
+**Columns**
+
+| Column | Notes |
+|---|---|
+| `trade_id` | On-chain trade id |
+| `commodity` | Blank if it was not recorded when the trade was created |
+| `quantity` | Quantity with its unit, e.g. `500 kg`; blank if not recorded |
+| `price_cngn` | Total trade value held in escrow |
+| `counterparty` | Wallet address of the other party |
+| `settled_at` | Completion time, or the last update time if no completion time was recorded |
+| `platform_fee` | Fee at the standard 1% rate. Blank for disputed trades, whose fee depends on the mediator's ruling |
 
 ## Fetch a trade
 
