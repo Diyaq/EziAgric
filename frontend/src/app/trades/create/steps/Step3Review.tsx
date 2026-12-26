@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { StrKey } from "@stellar/stellar-sdk";
 import { signTransaction } from "@stellar/freighter-api";
 import { useTrade } from "../TradeContext";
+import { buildSellers, sellerSplitError } from "../sellers";
 import { useAuth } from "@/hooks/useAuth";
 import { api, apiConfig, ApiError } from "@/lib/api";
 import { createTradeInputSchema, fieldErrors } from "@/lib/domain-schemas/trade";
@@ -56,12 +57,14 @@ export default function Step3Review() {
   const isAddressValid =
     data.sellerAddress !== "" &&
     StrKey.isValidEd25519PublicKey(data.sellerAddress.trim());
+  const sellers = buildSellers(data);
   const isFormValid =
     data.commodity !== "" &&
     !isNaN(qty) && qty > 0 &&
     !isNaN(price) && price > 0 &&
     !isNaN(rawAmount) && rawAmount > 0 &&
     isAddressValid &&
+    sellerSplitError(data) === null &&
     data.buyerRatio + data.sellerRatio === 100;
 
   const buyerLossBps = Math.round(data.buyerRatio * 100);
@@ -74,7 +77,10 @@ export default function Step3Review() {
 
   const handleSubmit = async () => {
     // Action de-duplication window preventing double-submit (rapid triple-click yields single intent)
-    const dedupKey = `create-trade:${data.sellerAddress}:${amountUsdc}:${buyerLossBps}`;
+    const sellerKey = sellers
+      ? sellers.map((s) => `${s.address}=${s.sharePercent}`).join(",")
+      : data.sellerAddress;
+    const dedupKey = `create-trade:${sellerKey}:${amountUsdc}:${buyerLossBps}`;
     const dedup = shouldDedup(dedupKey);
     if (dedup.dedup || submittingRef.current) return;
     if (!isAuthenticated || !token) {
@@ -90,10 +96,13 @@ export default function Step3Review() {
     // Validate against the shared domain schema — same rules the backend
     // enforces — so we never fire a request the server will reject with a 400.
     const payload = {
-      sellerAddress: data.sellerAddress.trim(),
+      ...(sellers ? { sellers } : { sellerAddress: data.sellerAddress.trim() }),
       amountUsdc,
       buyerLossBps,
       sellerLossBps,
+      commodity: data.commodity,
+      quantity: data.quantity,
+      unit: data.unit,
     };
     const parsed = createTradeInputSchema.safeParse(payload);
     if (!parsed.success) {
@@ -251,7 +260,17 @@ export default function Step3Review() {
         <ReviewRow label="Price per unit" value={`${data.currency} ${data.pricePerUnit}`} />
         <ReviewRow label="Total Value" value={`${data.currency} ${total}`} />
         <ReviewRow label="USDC Amount" value={`${amountUsdc} cNGN`} />
-        <ReviewRow label="Seller Address" value={data.sellerAddress} />
+        {sellers ? (
+          sellers.map((seller, index) => (
+            <ReviewRow
+              key={seller.address}
+              label={`Seller ${index + 1} (${seller.sharePercent}%)`}
+              value={seller.address}
+            />
+          ))
+        ) : (
+          <ReviewRow label="Seller Address" value={data.sellerAddress} />
+        )}
         <ReviewRow label="Loss Ratio" value={`Buyer ${data.buyerRatio}% / Seller ${data.sellerRatio}%`} />
         <ReviewRow label="Delivery Window" value={`${data.deliveryDays} days`} />
         {data.notes && <ReviewRow label="Notes" value={data.notes} />}

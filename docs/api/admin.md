@@ -337,14 +337,16 @@ enforces `admin.require_auth()`, so a stolen/forged unsigned XDR is useless
 without the admin's signature.
 
 `POST /admin/contract/mediators` - builds an `add_mediator` transaction
-registering a wallet as a mediator.
+registering a wallet as a mediator. If a mediator stake is configured on-chain,
+the mediator must have called `deposit_mediator_stake` first, otherwise the
+transaction fails.
 
 ```json
 { "mediatorAddress": "GMED...ABC" }
 ```
 
 `DELETE /admin/contract/mediators/{address}` - builds a `remove_mediator`
-transaction revoking a wallet's mediator status.
+transaction revoking a wallet's mediator status and returning any remaining stake.
 
 `PATCH /admin/contract/fee` - builds an `update_fee_bps` transaction changing
 the platform fee rate (basis points, `1`-`500`). Out-of-range values are

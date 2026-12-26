@@ -10,6 +10,7 @@ on:
       - develop
     paths:
       - ".github/workflows/ci.yml"
+      - ".trivyignore"
       - "backend/**"
       - "frontend/**"
       - "mobile/**"
@@ -27,6 +28,7 @@ on:
       - develop
     paths:
       - ".github/workflows/ci.yml"
+      - ".trivyignore"
       - "frontend/**"
       - "backend/**"
       - "contracts/**"
@@ -51,6 +53,7 @@ jobs:
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       backend: ${{ steps.filter.outputs.backend }}
+      backend_image: ${{ steps.filter.outputs.backend_image }}
       mobile: ${{ steps.filter.outputs.mobile }}
       contracts: ${{ steps.filter.outputs.contracts }}
       events: ${{ steps.filter.outputs.events }}
@@ -70,6 +73,10 @@ jobs:
             backend:
               - 'backend/**'
               - 'backend/package-lock.json'
+            backend_image:
+              - 'backend/**'
+              - '.trivyignore'
+              - '.github/workflows/ci.yml'
             mobile:
               - 'mobile/**'
               - 'mobile/package-lock.json'
@@ -439,6 +446,51 @@ jobs:
       - name: Skip note (no backend changes)
         if: needs.changes.outputs.backend != 'true'
         run: echo "No backend file changes detected, required gate passed."
+
+  backend-image-scan:
+    name: Backend Image Vulnerability Scan
+    runs-on: ubuntu-24.04
+    # Timeout rationale: Docker build + Trivy DB download + two scans (~8 min); 20 min headroom.
+    timeout-minutes: 20
+    needs: changes
+    if: needs.changes.outputs.backend_image == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build backend image
+        run: docker build --target runtime -t backend-ci:${{ github.sha }} ./backend
+
+      # Report first, gate second: the HTML report must exist even when the gate fails.
+      - name: Trivy scan — HTML report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: backend-ci:${{ github.sha }}
+          format: template
+          # Absolute path: the action shell-escapes inputs, so $HOME would not expand.
+          template: "@/home/runner/.local/bin/trivy-bin/contrib/html.tpl"
+          output: trivy-backend.html
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy HTML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-backend-image-report
+          path: trivy-backend.html
+          retention-days: 30
+
+      - name: Trivy scan — fail on CRITICAL
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: backend-ci:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+          trivyignores: .trivyignore
+          skip-setup-trivy: true
 
   mobile:
     name: Mobile Required Gate

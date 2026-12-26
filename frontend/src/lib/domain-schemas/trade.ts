@@ -15,6 +15,9 @@ export const LOSS_BPS_MIN = 0;
 export const LOSS_BPS_MAX = 10_000;
 export const LOSS_BPS_SUM = 10_000;
 export const DEFAULT_LOSS_BPS = 5_000;
+export const SHARE_BPS_SUM = 10_000;
+/** Mirrors `MAX_TRADE_SELLERS` in the escrow contract. */
+export const MAX_TRADE_SELLERS = 20;
 
 export const stellarPublicKey = z
   .string()
@@ -31,14 +34,44 @@ export const usdcAmount = z.union([
   z.number().positive("Amount must be positive").transform(String),
 ]);
 
+/** Percent to basis points. The contract stores shares in basis points. */
+export function shareToBps(sharePercent: number): number {
+  return Math.round(sharePercent * 100);
+}
+
+/** One seller of a multi-seller trade and its share of the proceeds. */
+export const sellerShare = z.object({
+  address: stellarPublicKey,
+  sharePercent: z
+    .number()
+    .positive("Share must be greater than 0")
+    .max(100, "Share cannot exceed 100")
+    .refine(
+      (value) => Math.abs(value * 100 - shareToBps(value)) < 1e-6,
+      "Share can have at most 2 decimal places",
+    ),
+});
+
+export type SellerShareInput = z.infer<typeof sellerShare>;
+
 export const createTradeInputSchema = z
   .object({
     buyerAddress: stellarPublicKey.optional(),
-    sellerAddress: stellarPublicKey,
+    /** The only seller. Use `sellers` instead to split the proceeds. */
+    sellerAddress: stellarPublicKey.optional(),
+    /** Sellers sharing the proceeds. The first one is the lead seller. */
+    sellers: z
+      .array(sellerShare)
+      .min(1, "At least one seller is required")
+      .max(MAX_TRADE_SELLERS, `Cannot have more than ${MAX_TRADE_SELLERS} sellers`)
+      .optional(),
     amountUsdc: usdcAmount,
     buyerLossBps: lossBps.optional(),
     sellerLossBps: lossBps.optional(),
     description: z.string().optional(),
+    commodity: z.string().trim().max(100).optional(),
+    quantity: z.string().trim().max(50).optional(),
+    unit: z.string().trim().max(50).optional(),
   })
   .superRefine((data, ctx) => {
     const buyer = data.buyerLossBps ?? DEFAULT_LOSS_BPS;
@@ -48,6 +81,40 @@ export const createTradeInputSchema = z
         code: z.ZodIssueCode.custom,
         message: `buyerLossBps and sellerLossBps must sum to ${LOSS_BPS_SUM}`,
         path: ["buyerLossBps"],
+      });
+    }
+
+    if (!data.sellers) {
+      if (data.sellerAddress === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Either sellerAddress or sellers is required",
+          path: ["sellerAddress"],
+        });
+      }
+      return;
+    }
+
+    if (data.sellerAddress !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Use either sellerAddress or sellers, not both",
+        path: ["sellers"],
+      });
+    }
+    if (new Set(data.sellers.map((s) => s.address)).size !== data.sellers.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Each seller can only be listed once",
+        path: ["sellers"],
+      });
+    }
+    const totalShareBps = data.sellers.reduce((sum, s) => sum + shareToBps(s.sharePercent), 0);
+    if (totalShareBps !== SHARE_BPS_SUM) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Seller shares must sum to 100",
+        path: ["sellers"],
       });
     }
   });

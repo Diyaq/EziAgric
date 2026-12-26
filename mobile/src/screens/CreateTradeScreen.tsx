@@ -14,6 +14,7 @@ import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
 import { useTradeStore } from '../stores/tradeStore';
 import type { TradePrefill } from '../lib/tradePrefill';
+import { QRScanner } from '../components/QRScanner';
 
 type Props = StackScreenProps<RootStackParamList, 'CreateTrade'>;
 
@@ -103,6 +104,7 @@ function Step1Details({
   update: (p: Partial<FormData>) => void;
   onNext: () => void;
 }) {
+  const [scanning, setScanning] = useState(false);
   const qty = parseFloat(data.quantity);
   const price = parseFloat(data.pricePerUnit);
   const totalValue = !isNaN(qty) && !isNaN(price) ? `NGN ${(qty * price).toLocaleString()}` : '—';
@@ -181,16 +183,37 @@ function Step1Details({
 
       <View style={stepStyles.field}>
         <Text style={stepStyles.label}>Seller Stellar Address</Text>
-        <TextInput
-          style={stepStyles.input}
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder="G..."
-          value={data.sellerAddress}
-          onChangeText={(v) => update({ sellerAddress: v })}
-          accessibilityLabel="Seller Stellar address"
-        />
+        <View style={stepStyles.addressRow}>
+          <TextInput
+            style={[stepStyles.input, stepStyles.addressInput]}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="G..."
+            value={data.sellerAddress}
+            onChangeText={(v) => update({ sellerAddress: v })}
+            accessibilityLabel="Seller Stellar address"
+          />
+          <TouchableOpacity
+            style={stepStyles.scanBtn}
+            onPress={() => setScanning(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Scan seller address QR code"
+            testID="scan-seller-address"
+          >
+            <Text style={stepStyles.scanBtnText}>Scan QR</Text>
+          </TouchableOpacity>
+        </View>
       </View>
+
+      {scanning && (
+        <QRScanner
+          onScan={(address) => {
+            update({ sellerAddress: address });
+            setScanning(false);
+          }}
+          onClose={() => setScanning(false)}
+        />
+      )}
 
       <TouchableOpacity
         style={[stepStyles.btn, !valid && stepStyles.btnDisabled]}
@@ -558,6 +581,16 @@ const stepStyles = StyleSheet.create({
     color: '#1a3a1a',
     backgroundColor: '#fff',
   },
+  addressRow: { flexDirection: 'row', gap: 8 },
+  addressInput: { flex: 1 },
+  scanBtn: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: '#2d6a2d',
+  },
+  scanBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
   row: { flexDirection: 'row', gap: 12 },
   optionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: {

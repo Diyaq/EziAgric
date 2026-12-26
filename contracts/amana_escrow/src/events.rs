@@ -257,6 +257,47 @@ pub struct MediatorRemovedEvent {
     pub mediator: Address,
 }
 
+/// Emitted when the admin changes the stake required of mediators (#1042).
+#[contractevent(topics = ["MSTKCF"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediatorStakeAmountUpdatedEvent {
+    pub old_amount: i128,
+    pub new_amount: i128,
+    pub schema_version: u32,
+}
+
+/// Emitted when a mediator locks cNGN as stake (#1042).
+#[contractevent(topics = ["MSTKDP"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediatorStakeDepositedEvent {
+    pub mediator: Address,
+    pub amount: i128,
+    /// The mediator's total stake after the deposit.
+    pub total_stake: i128,
+    pub schema_version: u32,
+}
+
+/// Emitted when a mediator's remaining stake is paid back to them (#1042).
+#[contractevent(topics = ["MSTKRT"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediatorStakeReturnedEvent {
+    pub mediator: Address,
+    pub amount: i128,
+    pub schema_version: u32,
+}
+
+/// Emitted when the admin slashes a mediator's stake (#1042).
+/// `justification` is the stated reason, or a hash / IPFS CID of it.
+#[contractevent(topics = ["MSTKSL"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediatorStakeSlashedEvent {
+    pub mediator: Address,
+    pub amount: i128,
+    pub remaining_stake: i128,
+    pub justification: String,
+    pub schema_version: u32,
+}
+
 /// Emitted when the admin updates the platform fee rate.
 #[contractevent(topics = ["FEEUPD"])]
 #[derive(Clone, Debug, PartialEq, Eq)]

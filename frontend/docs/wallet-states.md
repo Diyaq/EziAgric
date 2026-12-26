@@ -32,6 +32,18 @@ resolves to the `WALLET_TIMEOUT` sentinel → `timeout` state → visible retry,
 within 8 seconds. There is no code path where a user action produces no
 feedback.
 
+## First-time guide
+
+A visitor who has never connected a wallet in this browser sees
+`src/components/WalletConnectModal.tsx` before Freighter opens. It explains what
+a Stellar wallet is and links to Freighter and Albedo. "Skip, I already have a
+wallet" continues to the Freighter request; closing the modal cancels it.
+
+`src/lib/wallet/connect-guide.ts` owns the `amana:wallet-connected-before`
+localStorage flag. It is set on skip, on a successful connection, and when the
+app loads with a wallet already authorized. The app connects through Freighter
+only; Albedo is listed as a way to get an account.
+
 ## Telemetry
 
 `trackWalletState(state, meta)` emits:

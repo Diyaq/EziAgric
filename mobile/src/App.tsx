@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainerRef } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -18,12 +18,17 @@ import { AppNavigator } from './navigation/AppNavigator';
 import type { NotificationData } from './services/notification.service';
 import { CrashErrorBoundary } from './components/CrashErrorBoundary';
 import OnboardingScreen, { ONBOARDING_SEEN_KEY } from './screens/OnboardingScreen';
+import LoginScreen from './screens/LoginScreen';
 import { useAttestationSync } from './hooks/useAttestationSync';
 
 export default function App() {
   const { getToken, token } = useAuthStore();
   const [bootstrapped, setBootstrapped] = useState(false);
   const [onboardingSeen, setOnboardingSeen] = useState<boolean | null>(null);
+  // A session restored from a previous launch needs a login before use; a fresh
+  // wallet sign-in during this launch does not.
+  const [locked, setLocked] = useState(false);
+  const unlock = useCallback(() => setLocked(false), []);
   const navigationRef = useRef<NavigationContainerRef<RootStackParamList> | null>(null);
 
   // Upload queued driver attestations as soon as the device is online again.
@@ -31,10 +36,11 @@ export default function App() {
 
   useEffect(() => {
     const bootstrap = async () => {
-      const [, seen] = await Promise.all([
+      const [restoredToken, seen] = await Promise.all([
         getToken(),
         SecureStore.getItemAsync(ONBOARDING_SEEN_KEY),
       ]);
+      setLocked(!!restoredToken);
       setOnboardingSeen(seen === 'true');
       setBootstrapped(true);
     };
@@ -80,6 +86,16 @@ export default function App() {
       <CrashErrorBoundary>
         <SafeAreaProvider>
           <OnboardingScreen onDone={() => setOnboardingSeen(true)} />
+        </SafeAreaProvider>
+      </CrashErrorBoundary>
+    );
+  }
+
+  if (locked) {
+    return (
+      <CrashErrorBoundary>
+        <SafeAreaProvider>
+          <LoginScreen onDone={unlock} />
         </SafeAreaProvider>
       </CrashErrorBoundary>
     );

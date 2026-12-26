@@ -11,6 +11,7 @@ import { AnalyticsProvider } from "@/components/AnalyticsProvider";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { ToastProvider } from "@/hooks/useToast";
 import { ThemeProvider } from "@/hooks/useTheme";
+import { WalletConnectModal } from "@/components/WalletConnectModal";
 import RegisterSW from "@/components/RegisterSW";
 import { FeatureFlagsProvider } from "@/components/FeatureFlagsProvider";
 import { FlagDebugPanel } from "@/components/admin/FlagDebugPanel";
@@ -99,6 +100,7 @@ export default async function RootLayout({
               <ToastProvider>
                 <FeatureFlagsProvider>
                   <AppShell>{children}</AppShell>
+                  <WalletConnectModal />
                   <RegisterSW />
                   <ToastContainer />
                   <FlagDebugPanel />

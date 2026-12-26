@@ -36,6 +36,9 @@
       "name": "Dispute Categories"
     },
     {
+      "name": "Marketplace"
+    },
+    {
       "name": "Manifest"
     },
     {
@@ -1202,6 +1205,44 @@
           "address"
         ]
       },
+      "UserSearchResponse": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "displayName": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "trustScore": {
+                  "type": "number"
+                },
+                "cooperative": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "walletAddress": {
+                  "type": "string",
+                  "description": "Truncated wallet address.",
+                  "example": "GABC...WXYZ"
+                }
+              },
+              "required": [
+                "displayName",
+                "trustScore",
+                "cooperative",
+                "walletAddress"
+              ]
+            }
+          }
+        },
+        "required": [
+          "users"
+        ]
+      },
       "UpdateProfileRequest": {
         "type": "object",
         "properties": {
@@ -1246,6 +1287,18 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 10000
+          },
+          "commodity": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "quantity": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 50
           }
         },
         "required": [
@@ -1256,6 +1309,82 @@
         ],
         "example": {
           "sellerAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC4",
+          "amountUsdc": "125.1234567",
+          "buyerLossBps": 5000,
+          "sellerLossBps": 5000
+        }
+      },
+      "TradeSellerShare": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "sharePercent": {
+            "type": "number",
+            "description": "Share of the seller proceeds in percent, at most 2 decimal places.",
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "address",
+          "sharePercent"
+        ]
+      },
+      "MultiSellerTradeMutationRequest": {
+        "type": "object",
+        "description": "Splits the proceeds between several sellers. Shares must sum to 100 and the\nfirst seller is the lead seller. Loss ratios must be multiples of 100 bps.",
+        "properties": {
+          "sellers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/TradeSellerShare"
+            }
+          },
+          "amountUsdc": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "buyerLossBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "multipleOf": 100
+          },
+          "sellerLossBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "multipleOf": 100
+          }
+        },
+        "required": [
+          "sellers",
+          "amountUsdc",
+          "buyerLossBps",
+          "sellerLossBps"
+        ],
+        "example": {
+          "sellers": [
+            {
+              "address": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC4",
+              "sharePercent": 60
+            },
+            {
+              "address": "GCBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBC4",
+              "sharePercent": 40
+            }
+          ],
           "amountUsdc": "125.1234567",
           "buyerLossBps": 5000,
           "sellerLossBps": 5000
@@ -1299,6 +1428,13 @@
           },
           "sellerAddress": {
             "type": "string"
+          },
+          "sellers": {
+            "type": "array",
+            "description": "Set on a single multi-seller trade, lead seller first.",
+            "items": {
+              "$ref": "#/components/schemas/TradeSellerShare"
+            }
           },
           "amountUsdc": {
             "type": "string"
@@ -1479,6 +1615,354 @@
           "pagination"
         ]
       },
+      "UserDispute": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "tradeId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "UNDER_REVIEW",
+              "RESOLVED",
+              "CLOSED"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "BUYER",
+              "SELLER",
+              "MEDIATOR"
+            ],
+            "description": "The caller's part in the dispute."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "BUYER",
+              "SELLER",
+              "PARTIAL"
+            ],
+            "nullable": true,
+            "description": "Side favoured by the on-chain payout. Null when no payout is recorded."
+          },
+          "buyerAddress": {
+            "type": "string"
+          },
+          "sellerAddress": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "tradeId",
+          "reason",
+          "status",
+          "role",
+          "outcome",
+          "buyerAddress",
+          "sellerAddress",
+          "createdAt",
+          "resolvedAt"
+        ]
+      },
+      "UserDisputeListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserDispute"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "page",
+              "limit",
+              "total",
+              "totalPages"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ]
+      },
+      "CommodityCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommodityCategory"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "children"
+        ]
+      },
+      "CommodityCategoryTreeResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommodityCategory"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "Listing": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerAddress": {
+            "type": "string"
+          },
+          "commodity": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "region": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "string",
+            "description": "Decimal string, in the listing unit."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "tonnes",
+              "bags (50kg)",
+              "bags (100kg)"
+            ]
+          },
+          "pricePerUnit": {
+            "type": "string",
+            "description": "Decimal string, NGN per unit."
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SOLD",
+              "EXPIRED",
+              "REMOVED"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "sellerAddress",
+          "commodity",
+          "region",
+          "quantity",
+          "unit",
+          "pricePerUnit",
+          "photos",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ListingListResponse": {
+        "type": "object",
+        "properties": {
+          "listings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listings",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
+      "CreateListingRequest": {
+        "type": "object",
+        "properties": {
+          "commodity": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "categoryId": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Id from GET /commodities/categories."
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "tonnes",
+              "bags (50kg)",
+              "bags (100kg)"
+            ]
+          },
+          "pricePerUnit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "commodity",
+          "region",
+          "quantity",
+          "unit",
+          "pricePerUnit"
+        ]
+      },
+      "CreateListingMultipartRequest": {
+        "type": "object",
+        "properties": {
+          "commodity": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "categoryId": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Id from GET /commodities/categories."
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "tonnes",
+              "bags (50kg)",
+              "bags (100kg)"
+            ]
+          },
+          "pricePerUnit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "photos": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        },
+        "required": [
+          "commodity",
+          "region",
+          "quantity",
+          "unit",
+          "pricePerUnit"
+        ]
+      },
       "DisputeTransitionRequest": {
         "type": "object",
         "properties": {
@@ -1626,6 +2110,13 @@
       "EvidenceUploadResponse": {
         "type": "object",
         "additionalProperties": true,
+        "properties": {
+          "unsignedXdr": {
+            "type": "string",
+            "nullable": true,
+            "description": "Unsigned `submit_evidence` transaction, or null when the trade is not disputed."
+          }
+        },
         "example": {
           "cid": "bafybeigdyrzt6examplecid",
           "tradeId": "3f6e7d1b-1a2b-4c3d-9e8f-123456789abc"
@@ -3185,6 +3676,56 @@
         }
       }
     },
+    "/users/search": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Search users by name, cooperative or partial wallet address",
+        "description": "Limited to 20 requests per minute per user. Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `RATE_LIMIT_EXCEEDED`, `INFRA_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 56
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 10 matching users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "429": {
+            "description": "Search rate limit exceeded."
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/users/{address}": {
       "get": {
         "tags": [
@@ -3548,6 +4089,123 @@
         }
       }
     },
+    "/disputes/history": {
+      "get": {
+        "tags": [
+          "Disputes"
+        ],
+        "summary": "List the caller's disputes",
+        "description": "Disputes where the caller was the buyer, the seller or the assigned mediator, newest first.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "description": "Page number for pagination",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "Number of items per page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispute history returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDisputeListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/disputes/{id}": {
+      "get": {
+        "tags": [
+          "Disputes"
+        ],
+        "summary": "Fetch a dispute",
+        "description": "Available to the dispute's buyer, seller and mediators. Other callers get a 404.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "Numeric dispute identifier.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispute returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDispute"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "description": "Dispute not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/disputes/{id}/transition": {
       "post": {
         "tags": [
@@ -3628,6 +4286,226 @@
         }
       }
     },
+    "/commodities/categories": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "summary": "List commodity categories",
+        "description": "Returns the curated taxonomy as a tree, e.g. Grains with Maize and Rice as children.",
+        "responses": {
+          "200": {
+            "description": "Category tree returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommodityCategoryTreeResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/listings": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "summary": "List active marketplace listings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "categoryId",
+            "required": false,
+            "description": "Commodity category id. Also matches its subcategories.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "commodity",
+            "required": false,
+            "description": "Commodity name, case-insensitive",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "description": "Region, case-insensitive",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Free-text search over commodity, region and description",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "minPrice",
+            "required": false,
+            "description": "Minimum price per unit",
+            "schema": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "maxPrice",
+            "required": false,
+            "description": "Maximum price per unit",
+            "schema": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "minQuantity",
+            "required": false,
+            "description": "Minimum quantity",
+            "schema": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "maxQuantity",
+            "required": false,
+            "description": "Maximum quantity",
+            "schema": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "description": "Page number for pagination",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "description": "Number of items per page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Listings returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "summary": "Create a marketplace listing",
+        "description": "Accepts JSON, or multipart form data when photos are attached.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListingRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListingMultipartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Listing created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Listing"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "413": {
+            "description": "A photo exceeds the 10MB size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Listing creation quota exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/trades": {
       "post": {
         "tags": [
@@ -3650,7 +4528,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TradeMutationRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TradeMutationRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MultiSellerTradeMutationRequest"
+                  }
+                ]
               }
             }
           }
@@ -3750,6 +4635,56 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/trades/export.csv": {
+      "get": {
+        "tags": [
+          "Trades"
+        ],
+        "summary": "Export completed trades as CSV",
+        "description": "Streams a CSV of the caller's completed trades. Columns: trade_id, commodity, quantity, price_cngn, counterparty, settled_at, platform_fee. Error code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Earliest settlement date, as YYYY-MM-DD or an ISO 8601 datetime.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Latest settlement date, inclusive, as YYYY-MM-DD or an ISO 8601 datetime.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV file returned as an attachment.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/LegacyValidationError"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -4329,7 +5264,7 @@
           "Evidence"
         ],
         "summary": "Upload video evidence to IPFS",
-        "description": "Accepts multipart form-data with a `file` field and a `tradeId` field.\nSupported MIME types: `video/mp4`, `video/webm`.\nMaximum file size: 50 MB.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
+        "description": "Accepts multipart form-data with `file`, `tradeId` and `contentHash` fields.\nFor disputed trades the response includes `unsignedXdr`, a `submit_evidence`\ntransaction that anchors the CID and content hash once signed by the uploader.\nSupported MIME types: `video/mp4`, `video/webm`.\nMaximum file size: 50 MB.\nSupports optional `Idempotency-Key`.\nError code references: `AUTH_ERROR`, `VALIDATION_ERROR`, `DOMAIN_ERROR`, `NOT_FOUND`, `INTERNAL_ERROR`.",
         "security": [
           {
             "bearerAuth": []
@@ -4348,8 +5283,11 @@
                 "type": "object",
                 "properties": {
                   "tradeId": {
+                    "type": "string"
+                  },
+                  "contentHash": {
                     "type": "string",
-                    "format": "uuid"
+                    "description": "SHA-256 hex digest of the file."
                   },
                   "file": {
                     "type": "string",
@@ -4358,6 +5296,7 @@
                 },
                 "required": [
                   "tradeId",
+                  "contentHash",
                   "file"
                 ]
               }

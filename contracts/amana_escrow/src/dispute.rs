@@ -1,7 +1,7 @@
 //! Dispute lifecycle: initiation, single-mediator and quorum resolution,
 //! fallback resolution and evidence submission.
 
-use soroban_sdk::{Address, Bytes, Env, Strin     g, Vec, contractimpl, token};
+use soroban_sdk::{Address, Bytes, BytesN, Env, String, Vec, contractimpl, token};
 
 use crate::*;
 
@@ -454,13 +454,16 @@ impl EscrowContract {
     /// All evidence submissions are stored as an append-only list on-chain,
     /// creating an immutable audit trail.
     ///
-    /// `ipfs_hash` is typically an IPFS CID pointing to the evidence content.
+    /// `cid` is the IPFS CID pointing to the evidence content.
+    /// `content_hash` is the SHA-256 of that content, so anyone can later check
+    /// what a gateway serves with `verify_evidence()`.
     /// `description_hash` is an optional IPFS CID or hash describing the evidence.
     pub fn submit_evidence(
         env: Env,
         trade_id: u64,
         caller: Address,
-        ipfs_hash: String,
+        cid: String,
+        content_hash: BytesN<32>,
         description_hash: String,
     ) {
         caller.require_auth();
@@ -468,11 +471,8 @@ impl EscrowContract {
         // Reject malformed payloads: the evidence pointer must be present, and
         // neither caller-supplied string may exceed the storage bound.
         // `description_hash` is optional and so is only length-bounded.
-        assert!(!ipfs_hash.is_empty(), "ipfs_hash must not be empty");
-        assert!(
-            ipfs_hash.len() <= MAX_HASH_LEN,
-            "ipfs_hash exceeds max length"
-        );
+        assert!(!cid.is_empty(), "cid must not be empty");
+        assert!(cid.len() <= MAX_HASH_LEN, "cid exceeds max length");
         assert!(
             description_hash.len() <= MAX_HASH_LEN,
             "description_hash exceeds max length"
@@ -496,19 +496,15 @@ impl EscrowContract {
         );
 
         // Get existing evidence list or create new one
-        let evidence_key = DataKey::EvidenceList(trade_id);
-        let mut evidence_list: Vec<EvidenceRecord> = env
-            .storage()
-            .persistent()
-            .get(&evidence_key)
-            .unwrap_or(Vec::new(&env));
+        let mut evidence_list = Self::get_evidence_list(env.clone(), trade_id);
 
         // Create new evidence record
         let now = env.ledger().timestamp();
         let record = EvidenceRecord {
             submitter: caller.clone(),
-            ipfs_hash: ipfs_hash.clone(),
-            description_hash: description_hash.clone(),
+            ipfs_hash: cid,
+            content_hash: Some(content_hash),
+            description_hash,
             submitted_at: now,
         };
 
@@ -518,7 +514,7 @@ impl EscrowContract {
         // Store updated list
         env.storage()
             .persistent()
-            .set(&evidence_key, &evidence_list);
+            .set(&DataKey::EvidenceListV2(trade_id), &evidence_list);
 
         // For backward compatibility with legacy get_evidence API, we'll create
         // a simple Bytes representation. Since Soroban String doesn't easily convert
@@ -539,11 +535,40 @@ impl EscrowContract {
 
     /// Return all evidence records submitted for a trade, in chronological order.
     /// Returns an empty vector if no evidence has been submitted yet.
+    ///
+    /// Evidence submitted before content hashes existed is returned with
+    /// `content_hash: None`.
     pub fn get_evidence_list(env: Env, trade_id: u64) -> Vec<EvidenceRecord> {
-        env.storage()
-            .persistent()
+        let storage = env.storage().persistent();
+        if let Some(records) = storage.get(&DataKey::EvidenceListV2(trade_id)) {
+            return records;
+        }
+
+        let legacy: Vec<EvidenceRecordV0> = storage
             .get(&DataKey::EvidenceList(trade_id))
-            .unwrap_or(Vec::new(&env))
+            .unwrap_or(Vec::new(&env));
+        let mut records = Vec::new(&env);
+        for record in legacy.iter() {
+            records.push_back(EvidenceRecord {
+                submitter: record.submitter,
+                ipfs_hash: record.ipfs_hash,
+                content_hash: None,
+                description_hash: record.description_hash,
+                submitted_at: record.submitted_at,
+            });
+        }
+        records
+    }
+
+    /// Whether any evidence submitted for `trade_id` was recorded with the
+    /// SHA-256 `expected_hash`.
+    ///
+    /// Hash the content a gateway returns and pass it here: `false` means it is
+    /// not what was submitted. Read-only; callable by anyone.
+    pub fn verify_evidence(env: Env, trade_id: u64, expected_hash: BytesN<32>) -> bool {
+        Self::get_evidence_list(env, trade_id)
+            .iter()
+            .any(|record| record.content_hash.as_ref() == Some(&expected_hash))
     }
 
     /// Return the evidence hash most recently submitted by `submitter` (legacy).
@@ -560,30 +585,26 @@ impl EscrowContract {
 // ---------------------------------------------------------------------------
 
 impl EscrowContract {
-    /// Verifies that the caller is an approved mediator (registry OR legacy slot).
+    /// Whether `mediator` is approved through the registry OR the legacy slot.
+    pub(crate) fn is_approved_mediator(env: &Env, mediator: &Address) -> bool {
+        Self::is_mediator(env.clone(), mediator.clone())
+            || env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Mediator)
+                .is_some_and(|legacy_mediator| &legacy_mediator == mediator)
+    }
+
+    /// Verifies that the caller is an approved mediator (registry OR legacy
+    /// slot) with the required stake still locked (#1042).
     pub(crate) fn require_mediator(env: &Env, mediator: Address) -> Address {
         mediator.require_auth();
-
-        let in_registry = env
-            .storage()
-            .persistent()
-            .get::<_, bool>(&DataKey::MediatorRegistry(mediator.clone()))
-            .unwrap_or(false);
-        if in_registry {
-            return mediator;
-        }
-
-        if let Some(legacy_mediator) = env
-            .storage()
-            .instance()
-            .get::<_, Address>(&DataKey::Mediator)
-        {
-            if legacy_mediator == mediator {
-                return mediator;
-            }
-        }
-
-        panic!("Unauthorized mediator");
+        assert!(
+            Self::is_approved_mediator(env, &mediator),
+            "Unauthorized mediator"
+        );
+        Self::require_mediator_stake(env, &mediator);
+        mediator
     }
 
     /// Apply a decided dispute outcome: compute the split, move the funds, and
@@ -632,12 +653,10 @@ impl EscrowContract {
             "resolve_dispute: cNGN conservation invariant violated"
         );
 
-        // 5. Execute three atomic transfers
+        // 5. Pay the seller(s), accrue the fee and refund the buyer atomically
         let token_client = token::Client::new(&env, &trade.token);
 
-        if seller_net > 0 {
-            token_client.transfer(&env.current_contract_address(), &trade.seller, &seller_net);
-        }
+        Self::pay_sellers(&env, &trade, seller_net);
         if fee > 0 {
             let accrued_fees: i128 = env
                 .storage()

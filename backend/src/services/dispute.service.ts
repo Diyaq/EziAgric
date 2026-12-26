@@ -1,12 +1,13 @@
-import { PrismaClient, DisputeStatus } from "@prisma/client";
+import { PrismaClient, DisputeStatus, Prisma } from "@prisma/client";
 import { AppError, ErrorCode } from "../errors/errorCodes";
-import { getMediatorAllowlist } from "../lib/accessControl";
+import { getAdminAllowlistLowercase, getMediatorAllowlist } from "../lib/accessControl";
 import {
   COMPLETED_DISPUTE_STATUSES,
   applyDisputeStatusTransition,
   assertTransitionApplied,
   assertValidTransition,
 } from "./disputeTransitions";
+import { EventType } from "../types/events";
 
 export { COMPLETED_DISPUTE_STATUSES, DisputeStatus };
 
@@ -40,6 +41,46 @@ export interface DisputeListResponse {
     total: number;
     totalPages: number;
   };
+}
+
+export type DisputeParticipantRole = "BUYER" | "SELLER" | "MEDIATOR";
+
+/** Who the on-chain payout favoured; PARTIAL when both sides were paid. */
+export type DisputeOutcome = "BUYER" | "SELLER" | "PARTIAL";
+
+export interface UserDisputeResponse {
+  id: number;
+  tradeId: string;
+  reason: string;
+  status: DisputeStatus;
+  role: DisputeParticipantRole;
+  /** Null while the dispute is ongoing or when no on-chain payout was recorded. */
+  outcome: DisputeOutcome | null;
+  buyerAddress: string;
+  sellerAddress: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface UserDisputeListResponse {
+  items: UserDisputeResponse[];
+  pagination: DisputeListResponse["pagination"];
+}
+
+/** Derive the outcome from a DisputeResolved event payload. */
+export function deriveDisputeOutcome(payload: unknown): DisputeOutcome | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { seller_payout, buyer_refund } = payload as Record<string, unknown>;
+  if (seller_payout == null || buyer_refund == null) return null;
+
+  const sellerPayout = Number(seller_payout);
+  const buyerRefund = Number(buyer_refund);
+  if (!Number.isFinite(sellerPayout) || !Number.isFinite(buyerRefund)) return null;
+
+  if (sellerPayout > 0 && buyerRefund > 0) return "PARTIAL";
+  if (sellerPayout > 0) return "SELLER";
+  if (buyerRefund > 0) return "BUYER";
+  return null;
 }
 
 /**
@@ -212,6 +253,121 @@ export class DisputeService {
         total,
         totalPages: Math.ceil(total / limit),
       },
+    };
+  }
+
+  /** Disputes where the caller was the buyer, the seller or the assigned mediator. */
+  async listUserDisputes(
+    walletAddress: string,
+    params: { page?: number; limit?: number } = {},
+  ): Promise<UserDisputeListResponse> {
+    const { page = 1, limit = 20 } = params;
+    const where = this.participantFilter(walletAddress);
+
+    const [disputes, total] = await Promise.all([
+      this.prisma.dispute.findMany({
+        where,
+        include: disputeInclude,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.dispute.count({ where }),
+    ]);
+
+    const outcomes = await this.loadOutcomes(disputes.map((d) => d.tradeId));
+
+    return {
+      items: disputes.map((d) => this.toUserDispute(d, walletAddress, outcomes)),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  /**
+   * A single dispute the caller took part in. Non-participants get null, the
+   * same as for an unknown id, so ids cannot be probed. Allowlisted mediators
+   * may read any dispute, as they already can through listMediatorDisputes.
+   */
+  async getUserDispute(
+    id: number,
+    walletAddress: string,
+  ): Promise<UserDisputeResponse | null> {
+    const dispute = await this.prisma.dispute.findFirst({
+      where: getAdminAllowlistLowercase().has(walletAddress.toLowerCase())
+        ? { id }
+        : { id, ...this.participantFilter(walletAddress) },
+      include: disputeInclude,
+    });
+    if (!dispute) return null;
+
+    const outcomes = await this.loadOutcomes([dispute.tradeId]);
+    return this.toUserDispute(dispute, walletAddress, outcomes);
+  }
+
+  private participantFilter(walletAddress: string): Prisma.DisputeWhereInput {
+    const address = walletAddress.toLowerCase();
+    return {
+      OR: [
+        { trade: { buyerAddress: address } },
+        { trade: { sellerAddress: address } },
+        // Assigned from the allowlist, which keeps its configured casing.
+        { mediatorAddress: { equals: address, mode: "insensitive" } },
+      ],
+    };
+  }
+
+  private async loadOutcomes(
+    tradeIds: string[],
+  ): Promise<Map<string, DisputeOutcome | null>> {
+    if (tradeIds.length === 0) return new Map();
+
+    const events = await this.prisma.chainEventOutbox.findMany({
+      where: {
+        tradeId: { in: tradeIds },
+        eventType: EventType.DisputeResolved,
+      },
+      select: { tradeId: true, payload: true },
+    });
+    return new Map(
+      events.map((event) => [event.tradeId, deriveDisputeOutcome(event.payload)]),
+    );
+  }
+
+  private toUserDispute(
+    dispute: {
+      id: number;
+      tradeId: string;
+      reason: string;
+      status: DisputeStatus;
+      createdAt: Date;
+      resolvedAt: Date | null;
+      trade: { buyerAddress: string; sellerAddress: string };
+    },
+    walletAddress: string,
+    outcomes: Map<string, DisputeOutcome | null>,
+  ): UserDisputeResponse {
+    const address = walletAddress.toLowerCase();
+    const { buyerAddress, sellerAddress } = dispute.trade;
+    let role: DisputeParticipantRole = "MEDIATOR";
+    if (buyerAddress.toLowerCase() === address) role = "BUYER";
+    else if (sellerAddress.toLowerCase() === address) role = "SELLER";
+
+    return {
+      id: dispute.id,
+      tradeId: dispute.tradeId,
+      reason: dispute.reason,
+      status: dispute.status,
+      role,
+      outcome: outcomes.get(dispute.tradeId) ?? null,
+      buyerAddress,
+      sellerAddress,
+      createdAt: dispute.createdAt.toISOString(),
+      resolvedAt: dispute.resolvedAt?.toISOString() ?? null,
     };
   }
 

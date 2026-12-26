@@ -42,6 +42,9 @@ Core escrow trade entity. Stores trade details, status, and financial terms.
 | status | TradeStatus | No | Current trade state |
 | buyerLossBps | INTEGER | No | Buyer's loss share in basis points (default 5000 = 50%) |
 | sellerLossBps | INTEGER | No | Seller's loss share in basis points (default 5000 = 50%) |
+| commodity | VARCHAR(100) | Yes | Commodity being traded |
+| quantity | VARCHAR(50) | Yes | Quantity being traded |
+| unit | VARCHAR(50) | Yes | Unit the quantity is measured in |
 | createdAt | TIMESTAMP(3) | No | Creation timestamp |
 | updatedAt | TIMESTAMP(3) | No | Last update timestamp |
 
@@ -57,6 +60,28 @@ Core escrow trade entity. Stores trade details, status, and financial terms.
 - `Trade_sellerAddress_fkey` → User(walletAddress)
 
 **RLS Policies:** Authenticated users can read their own trades; write via API
+
+---
+
+### TradeSeller
+
+Payees of a multi-seller trade. Single-seller trades have no rows here.
+
+| Column | Type | Nullable | Description |
+|--------|------|----------|-------------|
+| id | SERIAL | No | Primary key |
+| tradeId | VARCHAR(255) | No | Trade the seller is paid from |
+| address | VARCHAR(255) | No | Seller's wallet address (lowercase) |
+| shareBps | INTEGER | No | Share of the seller proceeds in basis points; sums to 10000 per trade |
+| position | INTEGER | No | Order in the trade; 0 is the lead seller and matches `Trade.sellerAddress` |
+
+**Indexes:**
+- `TradeSeller_tradeId_address_key` (UNIQUE)
+- `TradeSeller_address_idx`
+
+**Foreign Keys:** `TradeSeller_tradeId_fkey` → Trade(tradeId)
+
+**RLS Policies:** None defined; access via API only
 
 ---
 

@@ -22,6 +22,11 @@ export const RATE_LIMIT_CONFIG = {
     max: env.RATE_LIMIT_USER_MAX,
     message: "Too many user profile requests, try again later.",
   },
+  userSearch: {
+    windowMs: 60 * 1000,
+    max: 20,
+    message: "Too many user searches, try again later.",
+  },
   dispute: {
     windowMs: env.RATE_LIMIT_DISPUTE_WINDOW_MS,
     max: env.RATE_LIMIT_DISPUTE_MAX,
@@ -36,6 +41,11 @@ export const RATE_LIMIT_CONFIG = {
     windowMs: 60 * 60 * 1000,
     max: 20,
     message: "Evidence upload quota exceeded, try again later.",
+  },
+  listingCreate: {
+    windowMs: 60 * 60 * 1000,
+    max: 30,
+    message: "Listing creation quota exceeded, try again later.",
   },
   tradeExport: {
     windowMs: 60 * 60 * 1000,

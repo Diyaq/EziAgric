@@ -1,0 +1,66 @@
+import type { TradeDetail } from "@/types/trade";
+
+/** Sample trade shared by the Storybook stories in this folder. */
+export const sampleTrade: TradeDetail = {
+  id: "AMN-4829",
+  commodity: "Soybeans",
+  quantity: "20 Tons Non-GMO",
+  category: "Grains / Legumes",
+  status: "IN TRANSIT",
+  initiatedAt: "Oct 24, 2025",
+  buyer: {
+    name: "Lagos Grain Traders",
+    walletAddress: "GBUYER...7XQ2",
+    trustScore: 94,
+  },
+  seller: {
+    name: "Kano Growers Cooperative",
+    walletAddress: "GSELLER...K9F4",
+    trustScore: 98,
+  },
+  vaultAmountLocked: 12450,
+  assetValue: 12325.5,
+  platformFeePercent: 1,
+  platformFee: 124.5,
+  networkGasEst: "0.0021",
+  contractId: "CDLZ...M3TQ",
+  incoterms: "CIF",
+  originPort: "Kano",
+  destinationPort: "Lagos",
+  eta: "Nov 02, 2025",
+  carrier: "Northern Haulage",
+  timeline: [
+    {
+      id: "funded",
+      type: "escrow_funded",
+      title: "Escrow Funded",
+      description: "The buyer locked 12,450 cNGN in the vault.",
+      timestamp: "Oct 24, 09:12",
+      status: "completed",
+    },
+    {
+      id: "inspected",
+      type: "inspection_passed",
+      title: "Inspection Passed",
+      description: "Moisture and grade confirmed at the warehouse.",
+      timestamp: "Oct 25, 14:40",
+      status: "completed",
+    },
+    {
+      id: "dispatched",
+      type: "dispatched",
+      title: "Dispatched",
+      description: "The goods are on the way to Lagos.",
+      timestamp: "Oct 26, 06:30",
+      status: "current",
+      tracking: { trackingNumber: "NH-20931" },
+    },
+    {
+      id: "settlement",
+      type: "settlement",
+      title: "Settlement",
+      description: "Funds are released once the buyer confirms delivery.",
+      status: "pending",
+    },
+  ],
+};

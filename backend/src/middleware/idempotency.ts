@@ -37,7 +37,7 @@ export const idempotencyMiddleware = async (
   res: Response,
   next: NextFunction
 ) => {
-  const key = req.headers["idempotency-key"] as string;
+  const key = (req.headers["x-idempotency-key"] ?? req.headers["idempotency-key"]) as string;
 
   if (!key) {
     return next();

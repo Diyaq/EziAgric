@@ -120,13 +120,13 @@ The backend writes `backend/src/docs/openapi.json` from the YAML spec in non-pro
 
 ## 🧭 Architecture
 
-The system context and the trade lifecycle are diagrams-as-code under
-[`docs/architecture`](docs/architecture/README.md): Mermaid sources committed
-next to their rendered previews, and checked in CI for any `docs/**` change.
+New here? Start with the [architecture overview](docs/architecture.md): how the
+four packages fit together, what each one owns, how a trade flows through them,
+and why we chose Soroban, Supabase and Expo.
 
-[![System context](docs/architecture/rendered/system-context.svg)](docs/architecture/system-context.md)
-
-[![Trade lifecycle](docs/architecture/rendered/trade-lifecycle.svg)](docs/architecture/sequences/trade-lifecycle.md)
+Detailed diagrams are diagrams-as-code under
+[`docs/architecture`](docs/architecture/README.md), checked in CI for any
+`docs/**` change.
 
 If a change adds or removes a component, changes who may call an entry point, or
 changes the order of messages that settle a trade, update the relevant diagram in
@@ -139,6 +139,7 @@ Amana enforces stack-level CI gates on pull requests through `.github/workflows/
 
 - **Frontend Required Gate**: `npm ci`, `npm run lint`, `npm run build`, `npm test` in `frontend/`
 - **Backend Required Gate**: `npm ci`, `npm run build`, `npm test` in `backend/`
+- **Backend Image Vulnerability Scan**: builds the backend Docker image, scans it with Trivy and fails on CRITICAL CVEs. The HTML report is uploaded as the `trivy-backend-image-report` artifact; accepted findings go in `.trivyignore` with an expiry date
 - **Mobile Required Gate**: `npm ci`, `npm run type-check`, `npm run lint` in `mobile/`
 - **Contracts Required Gate**: `cargo test` in `contracts/amana_escrow/`
   - Also builds the optimized WASM, posts its size and sha256 to the job summary, fails if it exceeds the size budget (`WASM_SIZE_BUDGET_BYTES`), and verifies a clean rebuild produces the same sha256
@@ -195,7 +196,7 @@ sequenceDiagram
     Driver->>IPFS: upload delivery video evidence
     IPFS-->>Driver: CID
     Driver->>Backend: POST /trades/:id/evidence { cid }
-    Backend->>Contract: invoke submit_evidence(trade_id, cid)
+    Backend->>Contract: invoke submit_evidence(trade_id, cid, content_hash)
     Contract-->>Backend: EvidenceSubmitted event
 
     Buyer->>Backend: POST /trades/:id/confirm (buyer confirms receipt)

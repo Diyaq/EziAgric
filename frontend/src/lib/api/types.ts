@@ -64,10 +64,16 @@ export interface EvidenceResponse {
 export type { CreateTradeInput } from "@/lib/domain-schemas/trade";
 
 export interface CreateTradeRequest {
-  sellerAddress: string;
+  /** The only seller. Use `sellers` instead to split the proceeds. */
+  sellerAddress?: string;
+  /** Sellers sharing the proceeds, lead seller first. Shares sum to 100. */
+  sellers?: { address: string; sharePercent: number }[];
   amountUsdc: string;
   buyerLossBps: number;
   sellerLossBps: number;
+  commodity?: string;
+  quantity?: string;
+  unit?: string;
 }
 
 export interface CreateTradeResponse {

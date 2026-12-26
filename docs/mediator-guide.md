@@ -57,12 +57,18 @@ Disputes are resolved by a quorum of registered mediators rather than a single m
 
 ## 4. Stake requirements
 
-- Each registered mediator must maintain a stake in the mediator's declared Stellar
-  account for as long as it remains in the registry.
-- The stake is a bond against negligent or malicious mediation. A mediator that is removed
-  for misconduct may have its stake slashed according to the dispute-resolution policy.
-- If a mediator's stake falls below the required minimum, the mediator is suspended from
-  selection until the stake is restored.
+- Administrators set the required cNGN amount with `set_mediator_stake_amount`. While it is
+  zero (the default) no stake is needed.
+- Each mediator locks the stake in the escrow contract by calling `deposit_mediator_stake`
+  from its declared Stellar account. An administrator can only register it afterwards.
+- The stake is a bond against negligent or malicious mediation. Administrators may slash part
+  or all of it with `slash_mediator_stake`; the slashed cNGN goes to the treasury and the
+  required justification is published on-chain in the `MSTKSL` event.
+- If a mediator's stake falls below the required amount, because it was slashed or the amount
+  was raised, the mediator cannot rule on disputes until it tops up with
+  `deposit_mediator_stake`.
+- The remaining stake is returned when an administrator removes the mediator. An applicant
+  that was never registered can reclaim its stake with `withdraw_mediator_stake`.
 
 ## 5. Admin keys and governance
 

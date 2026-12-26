@@ -35,6 +35,15 @@ pub struct Trade {
     pub status: TradeStatus,
 }
 
+/// The party that submitted evidence in a dispute.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Party {
+    Buyer = 0,
+    Seller = 1,
+}
+
 /// Basis-point denominator used for `loss_ratio` validation.
 pub const LOSS_RATIO_DENOMINATOR: u32 = 10_000;
 

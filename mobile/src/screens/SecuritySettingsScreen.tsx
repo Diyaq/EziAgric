@@ -58,9 +58,9 @@ export default function SecuritySettingsScreen({ navigation }: Props) {
         <View style={styles.card}>
           <Text style={styles.title}>Biometric authentication</Text>
           <Text style={styles.description}>
-            Require device authentication before confirming delivery, releasing
-            funds, or approving a dispute settlement. You will be prompted every
-            time; a successful check is never remembered.
+            Require device authentication to log in and before confirming
+            delivery, releasing funds, or approving a dispute settlement. You
+            will be prompted every time; a successful check is never remembered.
           </Text>
 
           <View style={styles.toggleRow}>

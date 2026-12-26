@@ -70,6 +70,17 @@ pub enum TradeData {
 /// Type alias kept for backward compatibility with callers that use `Trade`.
 pub type Trade = TradeV0;
 
+/// One seller's cut of a multi-seller trade, in basis points (#1044).
+///
+/// The shares of a trade always sum to 10_000. Stored in seller order under
+/// `DataKey::TradeSellers`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SellerShare {
+    pub seller: Address,
+    pub share_bps: u32,
+}
+
 /// Admin-configurable caps on deadline extensions (#194).
 ///
 /// Both limits apply together — an extension must satisfy the count cap *and*
@@ -189,6 +200,17 @@ pub struct VideoProofRecord {
     pub submitted_at: u64,
 }
 
+/// Original evidence layout, without a content hash. Kept only to decode
+/// entries already stored under `DataKey::EvidenceList`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceRecordV0 {
+    pub submitter: Address,
+    pub ipfs_hash: String,
+    pub description_hash: String,
+    pub submitted_at: u64,
+}
+
 /// Record of a single piece of evidence submitted during a dispute.
 /// Multiple evidence records can be submitted by any party or mediator.
 #[contracttype]
@@ -196,8 +218,11 @@ pub struct VideoProofRecord {
 pub struct EvidenceRecord {
     /// Address of the party or mediator who submitted this evidence.
     pub submitter: Address,
-    /// IPFS CID or hash pointing to the evidence content.
+    /// IPFS CID pointing to the evidence content.
     pub ipfs_hash: String,
+    /// SHA-256 of the evidence content (#1053). `None` only for evidence
+    /// submitted before content hashes were recorded.
+    pub content_hash: Option<BytesN<32>>,
     /// Optional IPFS CID or hash describing the evidence.
     pub description_hash: String,
     /// Ledger timestamp when this evidence was submitted.

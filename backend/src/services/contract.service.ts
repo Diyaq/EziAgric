@@ -6,6 +6,7 @@ import { retryAsync } from "../lib/retry";
 import { parseDecimalToStroops } from "../lib/money";
 import { TraceContext } from "../middleware/correlationId.middleware";
 import { appLogger } from "../middleware/logger";
+import { shareToBps, type SellerShareInput } from "../schemas/domain/trade";
 
 const DEFAULT_RPC_URL = "https://soroban-testnet.stellar.org";
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -18,6 +19,8 @@ let serverFactory: RpcServerFactory = (rpcUrl: string) =>
 export interface BuildCreateTradeTxInput {
   buyerAddress: string;
   sellerAddress: string;
+  /** When set, the proceeds are split and `sellerAddress` is the first seller. */
+  sellers?: SellerShareInput[];
   amountUsdc: string;
   buyerLossBps: number;
   sellerLossBps: number;
@@ -40,6 +43,21 @@ export function __setRpcServerFactoryForTests(factory: RpcServerFactory): void {
 export function __resetRpcServerFactoryForTests(): void {
   serverFactory = (rpcUrl: string) =>
     new StellarSdk.rpc.Server(rpcUrl, { allowHttp: true });
+}
+
+/** Encode a Soroban struct: a map with symbol keys in alphabetical order. */
+function toScStruct(fields: Record<string, StellarSdk.xdr.ScVal>): StellarSdk.xdr.ScVal {
+  return StellarSdk.xdr.ScVal.scvMap(
+    Object.keys(fields)
+      .sort()
+      .map(
+        (key) =>
+          new StellarSdk.xdr.ScMapEntry({
+            key: StellarSdk.xdr.ScVal.scvSymbol(key),
+            val: fields[key],
+          }),
+      ),
+  );
 }
 
 function getRpcUrl(): string {
@@ -246,14 +264,37 @@ export class ContractService {
       networkPassphrase: this.networkPassphrase,
     })
       .addOperation(
-        contract.call(
-          "create_trade",
-          StellarSdk.Address.fromString(input.buyerAddress).toScVal(),
-          StellarSdk.Address.fromString(input.sellerAddress).toScVal(),
-          StellarSdk.nativeToScVal(amount, { type: "i128" }),
-          StellarSdk.nativeToScVal(input.buyerLossBps, { type: "u32" }),
-          StellarSdk.nativeToScVal(input.sellerLossBps, { type: "u32" }),
-        ),
+        input.sellers
+          ? contract.call(
+              "create_multi_seller_trade",
+              StellarSdk.Address.fromString(input.buyerAddress).toScVal(),
+              StellarSdk.xdr.ScVal.scvVec(
+                input.sellers.map((seller) =>
+                  toScStruct({
+                    seller: StellarSdk.Address.fromString(seller.address).toScVal(),
+                    share_bps: StellarSdk.nativeToScVal(shareToBps(seller.sharePercent), {
+                      type: "u32",
+                    }),
+                  }),
+                ),
+              ),
+              StellarSdk.nativeToScVal(amount, { type: "i128" }),
+              // `LossRatio` holds whole percentages, not basis points.
+              toScStruct({
+                buyer_pct: StellarSdk.nativeToScVal(input.buyerLossBps / 100, { type: "u32" }),
+                seller_pct: StellarSdk.nativeToScVal(input.sellerLossBps / 100, { type: "u32" }),
+              }),
+              // `expires_at: None`
+              StellarSdk.xdr.ScVal.scvVoid(),
+            )
+          : contract.call(
+              "create_trade",
+              StellarSdk.Address.fromString(input.buyerAddress).toScVal(),
+              StellarSdk.Address.fromString(input.sellerAddress).toScVal(),
+              StellarSdk.nativeToScVal(amount, { type: "i128" }),
+              StellarSdk.nativeToScVal(input.buyerLossBps, { type: "u32" }),
+              StellarSdk.nativeToScVal(input.sellerLossBps, { type: "u32" }),
+            ),
       )
       .setTimeout(DEFAULT_TIMEOUT_SECONDS)
       .build();
@@ -426,6 +467,44 @@ export class ContractService {
           StellarSdk.nativeToScVal(BigInt(input.tradeId), { type: "u64" }),
           StellarSdk.Address.fromString(input.initiatorAddress).toScVal(),
           StellarSdk.nativeToScVal(input.reasonHash, { type: "string" }),
+        ),
+      )
+      .setTimeout(DEFAULT_TIMEOUT_SECONDS)
+      .build();
+
+    const prepared = await prepareRpcTransaction(this.rpcServer, transaction);
+    return { unsignedXdr: prepared.toXDR() };
+  }
+
+  /**
+   * Builds an unsigned Soroban XDR for
+   * `submit_evidence(trade_id, caller, cid, content_hash, description_hash)`.
+   * `contentHash` is the SHA-256 hex digest of the pinned file.
+   */
+  public async buildSubmitEvidenceTx(input: {
+    tradeId: string;
+    callerAddress: string;
+    cid: string;
+    contentHash: string;
+    descriptionHash?: string;
+  }): Promise<{ unsignedXdr: string }> {
+    if (!this.contractId) throw new Error("CONTRACT_ID is not configured");
+
+    const account = await getRpcAccount(this.rpcServer, input.callerAddress);
+    const contract = new StellarSdk.Contract(this.contractId);
+
+    const transaction = new StellarSdk.TransactionBuilder(account, {
+      fee: StellarSdk.BASE_FEE,
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "submit_evidence",
+          StellarSdk.nativeToScVal(BigInt(input.tradeId), { type: "u64" }),
+          StellarSdk.Address.fromString(input.callerAddress).toScVal(),
+          StellarSdk.nativeToScVal(input.cid, { type: "string" }),
+          StellarSdk.xdr.ScVal.scvBytes(Buffer.from(input.contentHash, "hex")),
+          StellarSdk.nativeToScVal(input.descriptionHash ?? "", { type: "string" }),
         ),
       )
       .setTimeout(DEFAULT_TIMEOUT_SECONDS)

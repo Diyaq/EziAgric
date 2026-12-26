@@ -17,14 +17,14 @@ the crate root so `crate::X` / `amana_escrow::X` paths keep working.
 
 | Module | Responsibility | Key items |
 |---|---|---|
-| `lib.rs` | Crate root: module declarations, re-exports, policy constants, `#[contract] EscrowContract` | `CURRENT_SCHEMA_VERSION`, `EVENT_SCHEMA_VERSION`, `MAX_TRADE_VALUE`, `MAX_TRADE_BATCH`, quorum/extension defaults |
+| `lib.rs` | Crate root: module declarations, re-exports, policy constants, `#[contract] EscrowContract` | `CURRENT_SCHEMA_VERSION`, `EVENT_SCHEMA_VERSION`, `MAX_TRADE_VALUE`, `MAX_TRADE_BATCH`, `MAX_TRADE_SELLERS`, quorum/extension defaults |
 | `storage.rs` | Storage keys and low-level helpers | `DataKey`, `NXTTRD`, `load_trade`/`save_trade`, `bump_instance_ttl`, `assert_not_paused`, release-sequence and trade-history helpers |
-| `types.rs` | Persistent `#[contracttype]` values | `TradeV0`/`Trade`, `TradeData`, `TradeStatus`, `ReleaseSequence`, quorum/extension/timelock types, `PartialDeliveryProposal` |
+| `types.rs` | Persistent `#[contracttype]` values | `TradeV0`/`Trade`, `TradeData`, `TradeStatus`, `SellerShare`, `ReleaseSequence`, quorum/extension/timelock types, `PartialDeliveryProposal` |
 | `events.rs` | `#[contractevent]` definitions (parsed by `scripts/codegen-events.mjs`) | `TRDCRT` … `UPGQUE`, `PDPROP`, `PARTDL` |
 | `errors.rs` | Error codes | `clawback_errors`, `timelock_errors`, typed `EscrowError` |
 | `fees.rs` | Fee configuration and basis-point math | `update_fee_bps`, `withdraw_fees`, `get_fee_bps`, `checked_fee_amount`, `checked_loss_amount`, `partial_delivery_split` |
 | `admin.rs` | Admin & governance | `initialize`, mediator/guardian registries, `pause`, asset allowlist, timelocked clawback & upgrade, `admin_clawback`, config getters |
-| `trade.rs` | Trade lifecycle and views | `create_trade`, `deposit`, path payments, cancellation, expiry, deadline extensions, `confirm_delivery`, `release_funds`, manifest/video proof, `get_trade`, `get_trades` |
+| `trade.rs` | Trade lifecycle and views | `create_trade`, `create_multi_seller_trade`, `deposit`, path payments, cancellation, expiry, deadline extensions, `confirm_delivery`, `release_funds`, manifest/video proof, `get_trade`, `get_trades`, `get_trade_sellers` |
 | `partial_delivery.rs` | Pro-rata settlement of short shipments | `confirm_partial_delivery`, `accept_partial_delivery`, `escalate_partial_delivery`, `get_partial_delivery` |
 | `dispute.rs` | Disputes | `initiate_dispute`, `resolve_dispute`, mediator quorum voting & fallback, evidence |
 | `test.rs` | Contract unit tests (the former inline `mod test`; module path unchanged so `test_snapshots/` still match) | — |
@@ -40,6 +40,29 @@ input order (`None` for unknown ids, never a panic). At most `MAX_TRADE_BATCH`
 (50) ids are accepted per call; larger batches fail with
 `EscrowError::BatchTooLarge` (`Error(Contract, #1)`). Footprint:
 [gas estimation](../contracts/amana_escrow/docs/gas-estimation.md).
+
+## Multi-seller trades
+
+`create_multi_seller_trade(buyer, sellers, amount, loss_ratio, expires_at)`
+opens one trade paid out to several sellers, such as the members of a farmer
+cooperative. `sellers` is a `Vec<SellerShare>` of `{ seller, share_bps }`: 1 to
+`MAX_TRADE_SELLERS` (20) distinct addresses, none of them the buyer, with shares
+that sum to 10,000.
+
+- The first entry is the **lead seller**. It is stored as `Trade.seller` and is
+  the only seller whose signature counts (manifest, refund, deadline extension,
+  disputes, partial delivery).
+- `release_funds`, `accept_partial_delivery` and every dispute outcome pay the
+  seller side pro-rata. Each share rounds down and the last seller receives the
+  remainder, so the payouts add up to the seller amount exactly.
+- All payouts happen in one transaction. If one seller cannot receive the token,
+  for example because the account has no trustline, the settlement fails for
+  everyone and can be retried once that is fixed.
+- `get_trade_sellers(trade_id)` returns the split. For a trade opened with
+  `create_trade` it returns the one seller at 10,000.
+
+Events are unchanged: `TRDCRT` carries the lead seller, and settlement events
+carry the total paid to the seller side.
 
 ## Partial delivery
 

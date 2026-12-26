@@ -56,14 +56,21 @@ const config: ExpoConfig = {
     [
       'expo-image-picker',
       {
-        cameraPermission: 'Amana uses the camera so you can photograph produce for your listings.',
+        cameraPermission: 'Amana uses the camera so you can photograph produce for your listings and scan wallet QR codes.',
         photosPermission: 'Amana accesses your photos so you can add pictures to your listings.',
+      },
+    ],
+    [
+      'expo-camera',
+      {
+        cameraPermission: 'Amana uses the camera so you can photograph produce for your listings and scan wallet QR codes.',
+        recordAudioAndroid: false,
       },
     ],
     [
       'expo-local-authentication',
       {
-        faceIDPermission: 'Amana uses Face ID to protect trade confirmations and settlement approvals.',
+        faceIDPermission: 'Amana uses Face ID to log you in and to protect trade confirmations and settlement approvals.',
       },
     ],
     [
