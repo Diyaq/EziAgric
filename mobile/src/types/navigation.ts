@@ -7,6 +7,8 @@ export type RootStackParamList = {
   CoopHome: { coopId: string };
   TradeDetail: { tradeId: string };
   DisputeDetail: { id: string };
+  /** #1050 — the user's past and ongoing disputes. */
+  DisputeHistory: undefined;
   /** #433 — optional prefill when starting a trade from a listing. */
   CreateTrade: { prefill?: TradePrefill } | undefined;
   /** #432 — marketplace browse and listing detail. */
@@ -37,4 +39,6 @@ export type RootStackParamList = {
   TrustScore: { address: string };
   /** #441 — post-trade review screen. */
   LeaveReview: { tradeId: string; counterpartyAddress: string };
+  /** #947 — biometric authentication preference for protected actions. */
+  SecuritySettings: undefined;
 };

@@ -70,6 +70,14 @@ enum ChainEventSyncStatus {
   DEAD_LETTER
 }
 
+/// Reason code supplied when a user flags a trade for moderation review.
+enum TradeFlagReason {
+  fraud
+  price_manipulation
+  fake_listing
+  other
+}
+
 /// User model representing a participant in the Amana platform
 /// - walletAddress: Stellar wallet address (stored as lowercase for consistency)
 /// - displayName: User's display name
@@ -79,12 +87,19 @@ model User {
   /// Unique wallet address (always stored as lowercase)
   walletAddress   String           @unique @db.VarChar(255)
   displayName     String           @db.VarChar(255)
+  /// Optional E.164 phone number used for SMS notifications
+  phoneNumber     String?          @db.VarChar(32)
+  /// Account status managed by admins (e.g. "active", "suspended").
+  status          String           @default("active") @db.VarChar(32)
+  /// KYC verification status managed by admins (e.g. "unverified", "pending", "verified", "rejected").
+  kycStatus       String           @default("unverified") @db.VarChar(32)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
   // Relations
   tradesBought    Trade[]          @relation("buyer")
   tradesSold      Trade[]          @relation("seller")
+  flags           TradeFlag[]
   initiatedDisputes Dispute[]      @relation("initiator")
   vaults          Vault[]
   goals           Goal[]
@@ -139,6 +154,8 @@ model Trade {
   notes           TradeNote[]
   watchlistEntries UserWatchlist[]
   releaseMilestones EscrowReleaseMilestone[]
+  flags           TradeFlag[]
+  sellers         TradeSeller[]
 
   @@index([tradeId])
   @@index([buyerAddress])
@@ -146,6 +163,42 @@ model Trade {
   @@index([status])
   @@index([buyerAddress, status, createdAt])
   @@index([sellerAddress, status, createdAt])
+}
+
+/// TradeSeller is one payee of a multi-seller trade. Single-seller trades have
+/// no rows here; their only payee is Trade.sellerAddress. The seller at
+/// position 0 is the lead seller and matches Trade.sellerAddress.
+model TradeSeller {
+  id       Int    @id @default(autoincrement())
+  tradeId  String @db.VarChar(255)
+  /// Lowercased wallet address, like every other stored address.
+  address  String @db.VarChar(255)
+  /// Share of the seller proceeds in basis points; a trade's shares sum to 10000.
+  shareBps Int
+  position Int
+
+  trade Trade @relation(fields: [tradeId], references: [tradeId], onDelete: Cascade)
+
+  @@unique([tradeId, address])
+  @@index([address])
+}
+
+/// TradeFlag records a user's report of a suspicious trade for admin moderation.
+/// The unique constraint enforces one flag per user per trade.
+model TradeFlag {
+  id              Int             @id @default(autoincrement())
+  tradeId         String          @db.VarChar(255)
+  reporterAddress String          @db.VarChar(255)
+  reason          TradeFlagReason
+  details         String          @db.Text
+  createdAt       DateTime        @default(now())
+
+  trade    Trade @relation(fields: [tradeId], references: [tradeId], onDelete: Cascade)
+  reporter User  @relation(fields: [reporterAddress], references: [walletAddress], onDelete: Cascade)
+
+  @@unique([tradeId, reporterAddress])
+  @@index([tradeId])
+  @@index([createdAt])
 }
 
 /// TradeTemplate stores a user's reusable trade terms. The buyer is always the
@@ -201,6 +254,54 @@ model DisputeCategory {
   @@index([isActive])
 }
 
+enum ListingStatus {
+  ACTIVE
+  SOLD
+  EXPIRED
+  REMOVED
+}
+
+/// CommodityCategory is the curated marketplace taxonomy (Grains > Maize).
+/// Rows are seeded by migration; top-level categories have no parent.
+model CommodityCategory {
+  id        Int                 @id @default(autoincrement())
+  name      String              @db.VarChar(100)
+  slug      String              @unique @db.VarChar(100)
+  parentId  Int?
+  createdAt DateTime            @default(now())
+
+  parent    CommodityCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  CommodityCategory[] @relation("CategoryTree")
+  listings  Listing[]
+
+  @@index([parentId])
+}
+
+/// Listing is a seller's marketplace offer.
+/// - sellerAddress: Wallet address of the seller (stored as lowercase)
+/// - photos: Public gateway URLs of the uploaded photos
+model Listing {
+  id            String        @id @default(uuid())
+  sellerAddress String        @db.VarChar(255)
+  commodity     String        @db.VarChar(100)
+  categoryId    Int?
+  region        String        @db.VarChar(100)
+  quantity      Decimal       @db.Decimal(20, 4)
+  unit          String        @db.VarChar(50)
+  pricePerUnit  Decimal       @db.Decimal(20, 4)
+  description   String?       @db.Text
+  photos        String[]
+  status        ListingStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  category CommodityCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([categoryId])
+  @@index([sellerAddress])
+  @@index([status, createdAt])
+}
+
 /// Dispute model representing a dispute on a trade
 /// - tradeId: Reference to the associated trade
 /// - initiator: Wallet address of the user initiating the dispute (stored as lowercase)
@@ -217,6 +318,12 @@ model Dispute {
   /// Monotonic optimistic concurrency counter for status transitions.
   version      Int              @default(0)
   resolvedAt   DateTime?
+  /// Wallet address of the mediator assigned to this dispute (lowercase)
+  mediatorAddress    String?    @db.VarChar(255)
+  /// Deadline for evidence submission; extendable by the assigned mediator
+  evidenceDeadline   DateTime?
+  /// Number of times the evidence deadline has been extended (max 2)
+  deadlineExtensions Int        @default(0)
   categoryId   Int?
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -265,6 +372,8 @@ model TradeEvidence {
   mimeType    String   @db.VarChar(100)
   uploadedBy  String   @db.VarChar(255)
   createdAt   DateTime @default(now())
+  /// Set when the seller retracts the evidence (soft delete).
+  deletedAt   DateTime?
 
   trade Trade @relation(fields: [tradeId], references: [tradeId], onDelete: Cascade)
 
@@ -370,6 +479,8 @@ model RefreshToken {
   jti       String   @unique @db.VarChar(255)
   userId    Int
   expiresAt DateTime
+  /// Set when the token is rotated; presenting a used token again signals theft.
+  usedAt    DateTime?
   createdAt DateTime @default(now())
 
   // Relations
@@ -438,16 +549,36 @@ model WebhookSubscription {
   id          Int      @id @default(autoincrement())
   url         String   @db.VarChar(500)
   events      String[]
-  secretHash  String   @db.VarChar(64)
+  /// HMAC-SHA256 signing key for payloads. Stored raw because the server
+  /// must recompute the signature; column kept as "secretHash" for compat.
+  secret      String   @map("secretHash") @db.VarChar(64)
   isActive    Boolean  @default(true)
   userId      Int
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries  WebhookDelivery[]
 
   @@index([userId])
   @@index([isActive])
+}
+
+/// WebhookDelivery records one outbound delivery attempt to a subscription.
+model WebhookDelivery {
+  id             Int      @id @default(autoincrement())
+  subscriptionId Int
+  event          String   @db.VarChar(50)
+  tradeId        String   @db.VarChar(255)
+  attempt        Int
+  statusCode     Int?
+  success        Boolean
+  error          String?  @db.Text
+  createdAt      DateTime @default(now())
+
+  subscription   WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
 }
 
 /// InAppNotification represents an in-app notification for a user
@@ -730,4 +861,18 @@ model EscrowAudit {
   @@index([tradeId])
   @@index([tradeId, createdAt])
   @@index([eventType])
+}
+
+/// TradeAuditLog is an append-only evidence trail of trade state transitions.
+/// Rows are immutable: UPDATE, DELETE and TRUNCATE are rejected by database triggers (see migration).
+model TradeAuditLog {
+  id        Int      @id @default(autoincrement())
+  tradeId   String   @map("trade_id") @db.VarChar(255)
+  eventType String   @map("event_type") @db.VarChar(100)
+  actorId   String?  @map("actor_id") @db.VarChar(255)
+  timestamp DateTime @default(now())
+  metadata  Json?
+
+  @@map("trade_audit_log")
+  @@index([tradeId, timestamp])
 }
