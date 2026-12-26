@@ -6,7 +6,7 @@
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created: create_trade
+    [*] --> Created: create_trade / create_multi_seller_trade
     Created --> Funded: deposit / finalize_path_payment
     Created --> Cancelled: cancel_trade / cancel_by_buyer
 
@@ -54,6 +54,7 @@ sequenceDiagram
         C-->>L: DELCNF
         Buyer->>C: release_funds
         C->>T: transfer escrow → seller (amount − 1% fee)
+        Note over C,T: With several sellers, one transfer each, split by share
         C-->>L: RELSD
     else Partial delivery (e.g. 80 of 100 bags)
         Buyer->>C: confirm_partial_delivery(trade_id, 8000 bps)

@@ -70,7 +70,7 @@ function TradeCard({ trade, onPress }: { trade: Trade; onPress: () => void }) {
 export default function TradeListScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const { trades, isLoading, errorView, fetchTrades, clearErrorView } = useTradeStore();
-  const { clearAuth } = useAuthStore();
+  const { clearAuth, walletAddress } = useAuthStore();
   const [activeFilter, setActiveFilter] = useState<TradeStatus | 'ALL'>('ALL');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -141,6 +141,26 @@ export default function TradeListScreen({ navigation }: Props) {
             style={styles.headerBtn}
           >
             <Text style={styles.createBtnText}>+ New</Text>
+          </TouchableOpacity>
+          {walletAddress ? (
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Profile', { address: walletAddress, isSelf: true })}
+              testID="open-profile"
+              accessibilityRole="button"
+              accessibilityLabel="Open my profile"
+              style={styles.headerBtn}
+            >
+              <Text style={styles.createBtnText}>Profile</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => navigation.navigate('SecuritySettings')}
+            testID="open-security-settings"
+            accessibilityRole="button"
+            accessibilityLabel="Open security settings"
+            style={styles.headerBtn}
+          >
+            <Text style={styles.createBtnText}>Security</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleLogout}

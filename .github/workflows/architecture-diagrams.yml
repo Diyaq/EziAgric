@@ -1,3 +1,5 @@
+# Runner pinned to ubuntu-24.04 (not ubuntu-latest) so runner upgrades are explicit.
+# Revisit when GitHub deprecates ubuntu-24.04 or a newer LTS is needed; bump all workflows together.
 name: Architecture Diagrams
 
 # Renders the Mermaid diagrams-as-code under docs/architecture and checks
@@ -19,14 +21,14 @@ permissions:
 jobs:
   diagrams:
     name: Architecture Diagrams Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Detect changed paths
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         with:
           filters: |
             docs:
@@ -41,7 +43,7 @@ jobs:
         if: steps.filter.outputs.docs != 'true' && github.event_name != 'workflow_dispatch'
         run: echo "No docs or diagram changes — architecture diagram gate skipped."
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         if: steps.filter.outputs.docs == 'true' || github.event_name == 'workflow_dispatch'
         with:
           node-version: 20
@@ -58,7 +60,7 @@ jobs:
 
       - name: Upload rendered previews
         if: always() && (steps.filter.outputs.docs == 'true' || github.event_name == 'workflow_dispatch')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: architecture-diagrams
           path: ${{ runner.temp }}/diagrams

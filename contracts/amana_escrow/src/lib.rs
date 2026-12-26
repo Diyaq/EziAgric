@@ -27,6 +27,7 @@ mod fees;
 mod partial_delivery;
 pub mod storage;
 mod trade;
+pub mod trade;
 pub mod types;
 
 pub use errors::*;
@@ -129,6 +130,10 @@ pub const MAX_FEE_BPS: u32 = 500;
 /// Bounds the read footprint of a single simulation so a dashboard page can
 /// never push the call past the per-transaction ledger-read limits.
 pub const MAX_TRADE_BATCH: u32 = 50;
+
+/// Maximum number of sellers on one trade (#1044). Settlement makes one token
+/// transfer per seller, so this bounds the cost of releasing the escrow.
+pub const MAX_TRADE_SELLERS: u32 = 20;
 
 /// Window, in seconds, the seller has to accept a buyer's partial-delivery
 /// proposal before either party may escalate it to a dispute (#349). 3 days.

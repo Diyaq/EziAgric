@@ -5,44 +5,71 @@ use soroban_sdk::{Address, Env, String, Vec, contractimpl, panic_with_error, tok
 
 use crate::*;
 
+/// Loss ratio for trade cancellation/refund calculations.
+/// buyer_pct and seller_pct must sum to exactly 100.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LossRatio {
+    pub buyer_pct: u32,
+    pub seller_pct: u32,
+}
+
+impl LossRatio {
+    /// Validate that buyer_pct + seller_pct = 100
+    pub fn validate(&self) {
+        assert!(self.buyer_pct <= 100, "buyer_pct must not exceed 100");
+        assert!(self.seller_pct <= 100, "seller_pct must not exceed 100");
+        assert!(
+            self.buyer_pct + self.seller_pct == 100,
+            "loss ratios must sum to 100"
+        );
+    }
+
+    /// Convert percentage to basis points for internal use
+    pub fn to_bps(&self) -> (u32, u32) {
+        (self.buyer_pct * 100, self.seller_pct * 100)
+    }
+}
+
 #[contractimpl]
 impl EscrowContract {
     // -----------------------------------------------------------------------
     // Trade lifecycle
     // -----------------------------------------------------------------------
 
+    /// Get the configured maximum trade amount, or default if not set.
+    fn get_max_trade_amount(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::MaxTradeAmount)
+            .unwrap_or(MAX_TRADE_VALUE)
+    }
+
     pub fn create_trade(
         env: Env,
         buyer: Address,
         seller: Address,
         amount: i128,
-        buyer_loss_bps: u32,
-        seller_loss_bps: u32,
+        loss_ratio: LossRatio,
         expires_at: Option<u64>,
     ) -> u64 {
         Self::assert_not_paused(&env);
         buyer.require_auth();
         assert!(amount > 0, "amount must be greater than zero");
-        assert!(amount <= MAX_TRADE_VALUE, "TradeValueTooLarge");
+        
+        // Use configurable max_trade_amount
+        let max_amount = Self::get_max_trade_amount(&env);
+        assert!(amount <= max_amount, "TradeValueTooLarge");
+        
         assert!(
             buyer != seller,
             "buyer and seller must be different addresses"
         );
-        // Bound each share before summing so a malformed out-of-range value is
-        // rejected with a clear message rather than triggering an opaque u32
-        // overflow panic on the addition below.
-        assert!(
-            buyer_loss_bps <= 10_000,
-            "buyer_loss_bps must not exceed 10000"
-        );
-        assert!(
-            seller_loss_bps <= 10_000,
-            "seller_loss_bps must not exceed 10000"
-        );
-        assert!(
-            buyer_loss_bps + seller_loss_bps == 10_000,
-            "loss ratios must sum to 10000 (100%)"
-        );
+        
+        // Validate loss_ratio sums to exactly 100
+        loss_ratio.validate();
+        
+        let (buyer_loss_bps, seller_loss_bps) = loss_ratio.to_bps();
         let now = env.ledger().timestamp();
         // Validate deadline is in the future when provided
         if let Some(deadline) = expires_at {
@@ -107,6 +134,65 @@ impl EscrowContract {
         trade_id
     }
 
+    /// Create a trade whose proceeds are split between several sellers (#1044).
+    ///
+    /// `sellers` lists each payee with its share in basis points. The first
+    /// entry is the lead seller: it is stored as `Trade::seller` and acts for
+    /// the group wherever a seller signature is needed (manifest, refund,
+    /// deadline extension, disputes, partial delivery). Every settlement path
+    /// pays all sellers pro-rata.
+    ///
+    /// # Panics
+    /// - `sellers` is empty or longer than [`MAX_TRADE_SELLERS`].
+    /// - A share is zero, or the shares do not sum to 10_000.
+    /// - A seller is listed twice, or is the buyer.
+    /// - Any [`create_trade`](Self::create_trade) check fails.
+    pub fn create_multi_seller_trade(
+        env: Env,
+        buyer: Address,
+        sellers: Vec<SellerShare>,
+        amount: i128,
+        loss_ratio: LossRatio,
+        expires_at: Option<u64>,
+    ) -> u64 {
+        assert!(!sellers.is_empty(), "at least one seller is required");
+        assert!(sellers.len() <= MAX_TRADE_SELLERS, "too many sellers");
+
+        let mut seen: Vec<Address> = Vec::new(&env);
+        let mut total_bps: u32 = 0;
+        for share in sellers.iter() {
+            assert!(
+                share.share_bps > 0 && share.share_bps <= BPS_DENOMINATOR,
+                "seller share must be between 1 and 10000 bps"
+            );
+            assert!(
+                share.seller != buyer,
+                "buyer and seller must be different addresses"
+            );
+            assert!(!seen.contains(&share.seller), "duplicate seller");
+            total_bps += share.share_bps;
+            seen.push_back(share.seller);
+        }
+        assert!(
+            total_bps == BPS_DENOMINATOR,
+            "seller shares must sum to 10000 bps"
+        );
+
+        let lead_seller = sellers.get_unchecked(0).seller;
+        let trade_id = Self::create_trade(
+            env.clone(),
+            buyer,
+            lead_seller,
+            amount,
+            loss_ratio,
+            expires_at,
+        );
+        env.storage()
+            .persistent()
+            .set(&DataKey::TradeSellers(trade_id), &sellers);
+        trade_id
+    }
+
     pub fn deposit(env: Env, trade_id: u64) {
         Self::assert_not_paused(&env);
         let key = DataKey::Trade(trade_id);
@@ -138,6 +224,53 @@ impl EscrowContract {
             amount: trade.amount,
         }
         .publish(&env);
+        Self::bump_instance_ttl(&env);
+    }
+
+    /// Lock funds into escrow - alternative entry point that emits TradeFundedEvent
+    /// for real-time backend reactions. This is separate from deposit() to allow
+    /// the backend to track funding status via events.
+    pub fn lock_funds(env: Env, trade_id: u64) {
+        Self::assert_not_paused(&env);
+        let key = DataKey::Trade(trade_id);
+        let mut trade: Trade = Self::load_trade(&env, &key);
+        
+        assert!(
+            matches!(trade.status, TradeStatus::Created),
+            "Trade must be in Created status"
+        );
+        
+        trade.buyer.require_auth();
+        
+        // Transfer cNGN from buyer to escrow
+        let token_client = token::Client::new(&env, &trade.token);
+        token_client.transfer(&trade.buyer, env.current_contract_address(), &trade.amount);
+        
+        let now = env.ledger().timestamp();
+        trade.status = TradeStatus::Funded;
+        trade.funded_at = Some(now);
+        trade.updated_at = now;
+        Self::save_trade(&env, &key, &trade);
+        
+        Self::update_release_sequence(&env, &trade, |sequence, at| {
+            sequence.funded_at = Some(at);
+        });
+        
+        Self::record_trade_event(
+            &env,
+            trade_id,
+            "funded",
+            trade.buyer.clone(),
+            "escrow funded via lock_funds",
+        );
+        
+        // Emit TradeFundedEvent for backend to react in real-time
+        TradeFundedEvent {
+            trade_id,
+            amount: trade.amount,
+        }
+        .publish(&env);
+        
         Self::bump_instance_ttl(&env);
     }
 
@@ -659,6 +792,15 @@ impl EscrowContract {
         }
     }
 
+    /// Confirms delivery of goods, transitioning the trade from `Funded` to
+    /// `Delivered` and recording `delivered_at` on both the trade and the
+    /// release sequence.
+    ///
+    /// **Caller:** buyer only — `trade.buyer.require_auth()` is enforced.
+    ///
+    /// **Precondition:** trade status must be `Funded`; panics otherwise.
+    ///
+    /// **Emits:** [`DeliveryConfirmedEvent`] with `trade_id` and `delivered_at` timestamp.
     pub fn confirm_delivery(env: Env, trade_id: u64) {
         let key = DataKey::Trade(trade_id);
         let mut trade: Trade = Self::load_trade(&env, &key);
@@ -719,12 +861,7 @@ impl EscrowContract {
         );
         assert!(seller_amount >= 0, "seller_amount must be non-negative");
         assert!(fee_amount >= 0, "fee_amount must be non-negative");
-        let token_client = token::Client::new(&env, &trade.token);
-        token_client.transfer(
-            &env.current_contract_address(),
-            &trade.seller,
-            &seller_amount,
-        );
+        Self::pay_sellers(&env, &trade, seller_amount);
         if fee_amount > 0 {
             let accrued_fees: i128 = env
                 .storage()
@@ -912,6 +1049,13 @@ impl EscrowContract {
         Self::load_trade(&env, &key)
     }
 
+    /// Returns every seller of a trade with its share in basis points, lead
+    /// seller first (#1044). A single-seller trade returns one entry of 10_000.
+    pub fn get_trade_sellers(env: Env, trade_id: u64) -> Vec<SellerShare> {
+        let trade = Self::load_trade(&env, &DataKey::Trade(trade_id));
+        Self::seller_shares(&env, &trade)
+    }
+
     /// Batch variant of [`get_trade`](Self::get_trade) (#351).
     ///
     /// Returns one entry per requested id, in input order: `Some(trade)` when
@@ -952,6 +1096,12 @@ impl EscrowContract {
             .unwrap_or_else(|| soroban_sdk::Vec::new(&env))
     }
 
+    /// Returns a snapshot of cumulative contract counters: `(total_trades, total_disputes, total_resolved)`.
+    ///
+    /// - `total_trades`   – number of trades ever created via `create_trade`
+    ///   or `create_multi_seller_trade`
+    /// - `total_disputes` – number of disputes ever raised via `initiate_dispute`
+    /// - `total_resolved` – number of disputes resolved via `resolve_dispute`
     pub fn get_contract_metrics(env: Env) -> (u64, u64, u64) {
         let total_trades: u64 = env
             .storage()
@@ -991,6 +1141,47 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .get(&DataKey::OriginalDeadline(trade_id))
+    }
+
+    /// The sellers to pay for `trade`, lead seller first.
+    pub(crate) fn seller_shares(env: &Env, trade: &Trade) -> Vec<SellerShare> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::TradeSellers(trade.trade_id))
+            .unwrap_or_else(|| {
+                Vec::from_array(
+                    env,
+                    [SellerShare {
+                        seller: trade.seller.clone(),
+                        share_bps: BPS_DENOMINATOR,
+                    }],
+                )
+            })
+    }
+
+    /// Pay `amount` out of escrow to the trade's sellers, pro-rata.
+    ///
+    /// Shares round down and the last seller receives the remainder, so the
+    /// transfers always add up to exactly `amount`.
+    pub(crate) fn pay_sellers(env: &Env, trade: &Trade, amount: i128) {
+        let token_client = token::Client::new(env, &trade.token);
+        let shares = Self::seller_shares(env, trade);
+        let last = shares.len() - 1;
+        let mut remaining = amount;
+        for (index, share) in shares.iter().enumerate() {
+            let payout = if index as u32 == last {
+                remaining
+            } else {
+                amount
+                    .checked_mul(share.share_bps as i128)
+                    .expect("seller share calculation overflow")
+                    / BPS_DENOMINATOR as i128
+            };
+            remaining -= payout;
+            if payout > 0 {
+                token_client.transfer(&env.current_contract_address(), &share.seller, &payout);
+            }
+        }
     }
 
     pub(crate) fn execute_cancellation(env: &Env, trade: &mut Trade, refund_amount: i128, caller: Address) {

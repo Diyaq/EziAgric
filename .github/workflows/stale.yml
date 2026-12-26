@@ -1,0 +1,49 @@
+# Runner pinned to ubuntu-24.04 (not ubuntu-latest) so runner upgrades are explicit.
+# Revisit when GitHub deprecates ubuntu-24.04 or a newer LTS is needed; bump all workflows together.
+name: Stale Issues and PRs
+
+# Labels issues and PRs with no activity for 60 days as `stale`, then closes
+# them after 7 more days. Any activity removes the label and resets the clock.
+# Add the `never-stale` label to opt an issue or PR out.
+
+on:
+  schedule:
+    # Daily at 01:30 UTC.
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    name: Label and close stale items
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Process stale issues and PRs
+        uses: actions/stale@5bef64f19d7facfb25b37b414482c7164d639639 # v9.1.0
+        with:
+          days-before-stale: 60
+          days-before-close: 7
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: never-stale
+          exempt-pr-labels: never-stale
+          stale-issue-message: >
+            This issue has had no activity for 60 days and is now marked as stale.
+            It will be closed in 7 days unless there is new activity. Comment to
+            keep it open, or ask a maintainer to add the `never-stale` label. If it
+            does get closed, it can be reopened at any time.
+          stale-pr-message: >
+            This pull request has had no activity for 60 days and is now marked as
+            stale. It will be closed in 7 days unless there is new activity. Comment
+            or push a commit to keep it open, or ask a maintainer to add the
+            `never-stale` label. If it does get closed, it can be reopened at any time.
+          close-issue-message: >
+            Closed after 67 days without activity. If this is still relevant, reopen
+            it or leave a comment asking a maintainer to reopen it.
+          close-pr-message: >
+            Closed after 67 days without activity. If you want to continue this work,
+            reopen it or leave a comment asking a maintainer to reopen it.
