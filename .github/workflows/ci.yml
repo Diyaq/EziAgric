@@ -1,3 +1,5 @@
+# Runner pinned to ubuntu-24.04 (not ubuntu-latest) so runner upgrades are explicit.
+# Revisit when GitHub deprecates ubuntu-24.04 or a newer LTS is needed; bump all workflows together.
 name: CI
 
 on:
@@ -8,6 +10,7 @@ on:
       - develop
     paths:
       - ".github/workflows/ci.yml"
+      - ".trivyignore"
       - "backend/**"
       - "frontend/**"
       - "mobile/**"
@@ -25,6 +28,7 @@ on:
       - develop
     paths:
       - ".github/workflows/ci.yml"
+      - ".trivyignore"
       - "frontend/**"
       - "backend/**"
       - "contracts/**"
@@ -37,24 +41,30 @@ on:
       - "CONTRIBUTING.md"
       - "pnpm-lock.yaml"
 
+env:
+  NODE_VERSION: "22"
+
 jobs:
   changes:
     name: Detect Changed Stacks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: checkout + path filter (~30s); 5 min caps a stuck filter action.
+    timeout-minutes: 5
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       backend: ${{ steps.filter.outputs.backend }}
+      backend_image: ${{ steps.filter.outputs.backend_image }}
       mobile: ${{ steps.filter.outputs.mobile }}
       contracts: ${{ steps.filter.outputs.contracts }}
       events: ${{ steps.filter.outputs.events }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Detect changed paths
         id: filter
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         with:
           filters: |
             frontend:
@@ -63,6 +73,10 @@ jobs:
             backend:
               - 'backend/**'
               - 'backend/package-lock.json'
+            backend_image:
+              - 'backend/**'
+              - '.trivyignore'
+              - '.github/workflows/ci.yml'
             mobile:
               - 'mobile/**'
               - 'mobile/package-lock.json'
@@ -80,25 +94,27 @@ jobs:
               - 'docs/**'
               - 'README.md'
               - 'CONTRIBUTING.md'
-              - 'scripts/check-architecture-diagrams.mjs'
+              - 'scripts/check-architecture-links.mjs'
               - 'scripts/check-doc-refs.mjs'
 
   docs-architecture:
     name: Architecture Diagrams Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: Mermaid render + link check (~1 min); 10 min allows a cold npm cache.
+    timeout-minutes: 10
     needs: [changes]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Check architecture diagrams (syntax, previews, links)
         if: needs.changes.outputs.docs == 'true'
-        run: node scripts/check-architecture-diagrams.mjs
+        run: node scripts/check-architecture-links.mjs
 
       - name: Check documentation references
         if: needs.changes.outputs.docs == 'true'
@@ -106,37 +122,41 @@ jobs:
 
   validate-quarantine:
     name: Validate flaky-tests quarantine registry
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: one Node script (~30s); 5 min is already generous.
+    timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Validate quarantine registry (no expired entries)
         run: node scripts/validate-flaky-quarantine.mjs
 
   frontend:
     name: Frontend Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: pnpm install + lint + build + Storybook + tests (~10 min); 25 min headroom.
+    timeout-minutes: 25
     needs: [changes, validate-quarantine]
     defaults:
       run:
         working-directory: frontend
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -186,7 +206,7 @@ jobs:
 
       - name: Upload coverage report
         if: needs.changes.outputs.frontend == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: frontend-coverage
           path: frontend/coverage/
@@ -194,7 +214,7 @@ jobs:
 
       - name: Upload flake report (frontend)
         if: needs.changes.outputs.frontend == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flake-report-frontend-${{ github.run_number }}
           path: reports/flake/frontend-${{ github.run_number }}.json
@@ -210,17 +230,19 @@ jobs:
   # schema, or if the schema drifts from what the contract actually emits.
   event-schema:
     name: Event Schema Drift Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: codegen + drift diff (~1 min); 10 min headroom.
+    timeout-minutes: 10
     needs: changes
     if: needs.changes.outputs.events == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Check generated event clients are up to date
         run: node scripts/codegen-events.mjs --check
@@ -237,7 +259,7 @@ jobs:
 
   visual-regression:
     name: Visual Regression (Playwright)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, frontend]
     if: needs.changes.outputs.frontend == 'true'
     timeout-minutes: 8
@@ -246,18 +268,18 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Fetch baselines committed to the repo (snapshot PNGs live in the tree).
           lfs: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -280,7 +302,7 @@ jobs:
 
       - name: Upload visual regression report on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: visual-regression-report
           path: |
@@ -290,7 +312,9 @@ jobs:
 
   flag-catalog-drift:
     name: Feature Flag Catalog Drift Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: global ts-node install + drift check (~2 min); 10 min headroom.
+    timeout-minutes: 10
     needs: changes
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true'
     defaults:
@@ -298,37 +322,40 @@ jobs:
         working-directory: .
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install ts-node
-        run: npm install -g ts-node typescript --prefer-offline
+        run: npm install -g ts-node@10.9.2 typescript@5.5.4 --prefer-offline
 
       - name: Run catalog drift check
         run: ts-node --skip-project scripts/check-flag-catalog-drift.ts
 
   backend:
     name: Backend Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: pnpm install + Prisma/tsc build + jest suites (~15 min); 30 min headroom.
+    timeout-minutes: 30
     needs: [changes, validate-quarantine]
     defaults:
       run:
         working-directory: backend
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: backend/pnpm-lock.yaml
 
@@ -369,7 +396,7 @@ jobs:
 
       - name: Upload flake report (backend)
         if: needs.changes.outputs.backend == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flake-report-backend-${{ github.run_number }}
           path: reports/flake/backend-${{ github.run_number }}.json
@@ -401,9 +428,16 @@ jobs:
           JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
         run: pnpm jest --config jest.config.js --forceExit --detectOpenHandles --testPathPatterns='openapi\.(drift|docs)\.test' --verbose
 
+      - name: Check OpenAPI route coverage
+        if: needs.changes.outputs.backend == 'true'
+        env:
+          NODE_ENV: test
+          JWT_SECRET: test-jwt-secret-value-with-minimum-length-32
+        run: pnpm tsx ../scripts/check-openapi-coverage.ts
+
       - name: Upload coverage report
         if: needs.changes.outputs.backend == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: backend-coverage
           path: backend/coverage/
@@ -413,24 +447,71 @@ jobs:
         if: needs.changes.outputs.backend != 'true'
         run: echo "No backend file changes detected, required gate passed."
 
+  backend-image-scan:
+    name: Backend Image Vulnerability Scan
+    runs-on: ubuntu-24.04
+    # Timeout rationale: Docker build + Trivy DB download + two scans (~8 min); 20 min headroom.
+    timeout-minutes: 20
+    needs: changes
+    if: needs.changes.outputs.backend_image == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build backend image
+        run: docker build --target runtime -t backend-ci:${{ github.sha }} ./backend
+
+      # Report first, gate second: the HTML report must exist even when the gate fails.
+      - name: Trivy scan — HTML report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: backend-ci:${{ github.sha }}
+          format: template
+          # Absolute path: the action shell-escapes inputs, so $HOME would not expand.
+          template: "@/home/runner/.local/bin/trivy-bin/contrib/html.tpl"
+          output: trivy-backend.html
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy HTML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-backend-image-report
+          path: trivy-backend.html
+          retention-days: 30
+
+      - name: Trivy scan — fail on CRITICAL
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: backend-ci:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+          trivyignores: .trivyignore
+          skip-setup-trivy: true
+
   mobile:
     name: Mobile Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: pnpm install + tsc + eslint + jest (~10 min); 25 min headroom.
+    timeout-minutes: 25
     needs: [changes, validate-quarantine]
     defaults:
       run:
         working-directory: mobile
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install deps
         if: needs.changes.outputs.mobile == 'true'
@@ -463,15 +544,15 @@ jobs:
         working-directory: mobile
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: mobile/pnpm-lock.yaml
 
@@ -479,12 +560,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Setup Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
 
       - name: Cache Expo prebuild
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: mobile/ios
           key: mobile-expo-prebuild-ios-${{ hashFiles('mobile/app.json', 'mobile/package.json') }}
@@ -522,7 +603,7 @@ jobs:
 
       - name: Upload Detox artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: detox-ios-artifacts
           path: mobile/.detox-artifacts/
@@ -530,7 +611,7 @@ jobs:
 
   mobile-e2e-android:
     name: Mobile E2E Smoke — Android
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [changes, mobile]
     if: needs.changes.outputs.mobile == 'true'
     timeout-minutes: 25
@@ -539,15 +620,15 @@ jobs:
         working-directory: mobile
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: mobile/pnpm-lock.yaml
 
@@ -555,16 +636,16 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Setup Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
 
       - name: Cache AVD
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: avd-cache
         with:
           path: |
@@ -583,7 +664,7 @@ jobs:
             --device "pixel_6"
 
       - name: Cache Expo prebuild
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: mobile/android
           key: mobile-expo-prebuild-android-${{ hashFiles('mobile/app.json', 'mobile/package.json') }}
@@ -601,7 +682,7 @@ jobs:
           CI: true
 
       - name: Start Android emulator and run Detox smoke tests
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
           target: google_apis
@@ -614,7 +695,7 @@ jobs:
 
       - name: Upload Detox artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: detox-android-artifacts
           path: mobile/.detox-artifacts/
@@ -622,24 +703,26 @@ jobs:
 
   contracts:
     name: Contracts Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: cargo audit/test + WASM build/optimize + reproducible rebuild (~20 min); 40 min headroom.
+    timeout-minutes: 40
     needs: [changes, validate-quarantine]
     defaults:
       run:
         working-directory: contracts/amana_escrow
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Cache cargo-audit binary
         if: needs.changes.outputs.contracts == 'true'
         id: cache-cargo-audit
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-${{ runner.os }}-v0.22
@@ -733,7 +816,7 @@ jobs:
 
       - name: Upload WASM release artifact
         if: needs.changes.outputs.contracts == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: amana-escrow-wasm
           path: |
@@ -747,19 +830,21 @@ jobs:
 
   storage-layout:
     name: Storage Layout Required Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Timeout rationale: full-history checkout + diff gate (~1 min); 10 min headroom.
+    timeout-minutes: 10
     needs: changes
     steps:
       - name: Checkout
         # Full history: the gate diffs the branch against its merge base to see
         # which layout artefacts moved, which a shallow clone cannot resolve.
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Setup Rust
         if: needs.changes.outputs.contracts == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Storage layout compatibility gate
         if: needs.changes.outputs.contracts == 'true'

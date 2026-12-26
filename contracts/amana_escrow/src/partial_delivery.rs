@@ -41,7 +41,7 @@ impl EscrowContract {
             "Trade must be funded"
         );
         assert!(
-            delivered_bps <= BPS_DIVISOR as u32,
+            delivered_bps <= BPS_DENOMINATOR,
             "delivered_bps must be <= 10_000"
         );
 
@@ -133,13 +133,7 @@ impl EscrowContract {
         );
 
         let token_client = token::Client::new(&env, &trade.token);
-        if seller_amount > 0 {
-            token_client.transfer(
-                &env.current_contract_address(),
-                &trade.seller,
-                &seller_amount,
-            );
-        }
+        Self::pay_sellers(&env, &trade, seller_amount);
         if buyer_refund > 0 {
             token_client.transfer(
                 &env.current_contract_address(),
