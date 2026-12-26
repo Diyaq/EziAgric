@@ -1,3 +1,5 @@
+# Runner pinned to ubuntu-24.04 (not ubuntu-latest) so runner upgrades are explicit.
+# Revisit when GitHub deprecates ubuntu-24.04 or a newer LTS is needed; bump all workflows together.
 name: PR Preview Environments
 
 # Ephemeral per-PR preview stack: backend + postgres + redis via the
@@ -23,14 +25,14 @@ jobs:
   ceiling:
     name: Concurrency Ceiling Check
     if: github.event.action != 'closed'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       allowed: ${{ steps.check.outputs.allowed }}
       current: ${{ steps.check.outputs.current }}
     steps:
       - name: Count active preview PRs
         id: check
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const max = parseInt(process.env.MAX_CONCURRENT_PREVIEWS || '3', 10);
@@ -60,16 +62,17 @@ jobs:
         github.event.action != 'labeled' &&
         contains(github.event.pull_request.labels.*.name, 'preview')
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40   # budget cap: max lifetime enforced even if the TTL step hangs
     env:
       PREVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
       PREVIEW_PORT: "4001"
+      PREVIEW_FRONTEND_PORT: "3001"
       PREVIEW_POSTGRES_PORT: "5435"
       PREVIEW_REDIS_PORT: "6382"
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Enforce concurrency ceiling (graceful skip)
         id: ceiling
@@ -82,7 +85,7 @@ jobs:
 
       - name: Setup Node
         if: steps.ceiling.outputs.skipped != 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 20
           cache: npm
@@ -143,6 +146,41 @@ jobs:
           echo "::error title=Preview exposure failed::Tunnel URL did not serve /health/ready."
           exit 1
 
+      - name: Start frontend preview
+        if: steps.ceiling.outputs.skipped != 'true'
+        run: docker compose --profile preview up -d --wait frontend-preview
+        timeout-minutes: 10
+
+      - name: Start frontend tunnel
+        if: steps.ceiling.outputs.skipped != 'true'
+        id: frontend_tunnel
+        run: |
+          nohup /tmp/cloudflared tunnel --url "http://localhost:${PREVIEW_FRONTEND_PORT}" > /tmp/cloudflared-frontend.log 2>&1 &
+          for i in $(seq 1 30); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared-frontend.log | head -1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            echo "::error title=Frontend tunnel failed::Could not establish a public tunnel URL for the frontend."
+            cat /tmp/cloudflared-frontend.log || true
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Frontend preview tunnel: $URL"
+
+      - name: Smoke test frontend (Playwright)
+        if: steps.ceiling.outputs.skipped != 'true'
+        id: smoke
+        working-directory: frontend/tests/smoke
+        env:
+          PREVIEW_URL: ${{ steps.frontend_tunnel.outputs.url }}
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test
+        timeout-minutes: 10
+
       - name: Deploy contract against isolated testnet account
         if: steps.ceiling.outputs.skipped != 'true' && env.TESTNET_ADMIN_SECRET != ''
         env:
@@ -154,16 +192,19 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Post preview URL on the PR
-        if: steps.ceiling.outputs.skipped != 'true'
-        uses: actions/github-script@v9
+        if: always() && steps.ceiling.outputs.skipped != 'true' && steps.tunnel.outcome == 'success'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PREVIEW_URL: ${{ steps.tunnel.outputs.url }}
-          SMOKE: passed
+          FRONTEND_URL: ${{ steps.frontend_tunnel.outputs.url }}
+          SMOKE: ${{ steps.smoke.outcome }}
           TTL: ${{ env.PREVIEW_TTL_SECONDS }}
         with:
           script: |
             const marker = '<!-- eziagric-preview-bot -->';
             const url = process.env.PREVIEW_URL;
+            const frontendUrl = process.env.FRONTEND_URL || 'not available';
+            const smoke = { success: '✅ passed', failure: '❌ failed' }[process.env.SMOKE] || '⚠️ not run';
             const ttlMin = Math.floor(parseInt(process.env.TTL || '600', 10) / 60);
             const body = [
               marker,
@@ -171,8 +212,9 @@ jobs:
               '',
               `| | |`,
               `| --- | --- |`,
-              `| URL | ${url} |`,
-              `| Smoke | ✅ ${process.env.SMOKE} |`,
+              `| Frontend | ${frontendUrl} |`,
+              `| API | ${url} |`,
+              `| Smoke | ${smoke} (homepage 200, wallet connect visible, no console errors) |`,
               `| PR | #${context.payload.pull_request.number} |`,
               `| TTL | ~${ttlMin} min (budget cap: ${process.env.PREVIEW_MAX_LIFETIME_MINUTES || '40'} min job timeout) |`,
               `| Teardown | automatic on merge/close |`,
@@ -208,7 +250,7 @@ jobs:
 
       - name: Mark preview torn down on the PR
         if: always() && steps.ceiling.outputs.skipped != 'true'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const marker = '<!-- eziagric-preview-bot -->';
@@ -242,13 +284,13 @@ jobs:
   teardown-on-close:
     name: Teardown on Merge/Close
     if: github.event.action == 'closed'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       PREVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Defensive teardown + orphan verification
         run: |
@@ -256,7 +298,7 @@ jobs:
           ./scripts/preview-down.sh
 
       - name: Replace preview comment with teardown notice
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const marker = '<!-- eziagric-preview-bot -->';

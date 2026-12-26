@@ -34,6 +34,16 @@ const messages = {
     timeoutTitle: "Freighter didn't respond",
     timeoutBody: "The extension took too long to answer. Reload and try again.",
     timeoutCta: "Try again",
+    guideTitle: "Connect a wallet",
+    guideSubtitle: "You need a Stellar wallet to trade on EziAgric.",
+    guideWhatTitle: "What is a Stellar wallet?",
+    guideWhatBody:
+      "A Stellar wallet is an app that holds your digital money and keeps the secret key that only you control. EziAgric asks it to approve each payment, so nothing leaves your account without your consent.",
+    guideOptionsTitle: "Wallet options",
+    guideFreighterBody: "Browser extension. Install it to connect to EziAgric.",
+    guideAlbedoBody:
+      "Web wallet, nothing to install. You can create an account there, but connecting to EziAgric needs Freighter for now.",
+    guideSkip: "Skip, I already have a wallet",
   },
   trade: {
     createTitle: "Create trade",
@@ -96,6 +106,8 @@ const messages = {
     assetValue: "Asset Value",
     platformFee: "Platform Fee ({percent}%)",
     networkGasEst: "Network Gas Est.",
+    netSellerReceipt: "Net Seller Receipt",
+    netBuyerPayment: "Net Buyer Payment",
     totalTradeValue: "Total Trade Value",
     stellarPathPayment: "Stellar Path Payment",
     smartContractSecured: "SMART CONTRACT SECURED",
@@ -212,6 +224,10 @@ const messages = {
     yo: "Yoruba",
     ig: "Igbo",
     pcm: "Pidgin",
+  },
+  theme: {
+    switchToLight: "Switch to light mode",
+    switchToDark: "Switch to dark mode",
   },
 } as const;
 

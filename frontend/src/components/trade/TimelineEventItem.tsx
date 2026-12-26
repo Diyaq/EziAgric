@@ -4,6 +4,7 @@ import React from "react";
 import type { TransactionEvent, TransactionEventStatus } from "@/types/trade";
 import type { MessageKey } from "@/lib/i18n";
 import { useTranslation } from "@/lib/i18n/useTranslation";
+import { Icon, type IconName } from "@/components/ui/Icon";
 
 interface TimelineEventItemProps {
   event: TransactionEvent;
@@ -25,28 +26,58 @@ const ACTOR_COLORS: Record<TransactionEvent["actor"], string> = {
   driver: "text-teal",
 };
 
-function StatusIcon({ status }: { status: TransactionEventStatus }) {
-  if (status === "completed") {
+const EVENT_ICONS: Record<string, IconName> = {
+  funded: "lock",
+  evidence: "video",
+  disputed: "gavel",
+  settled: "check-circle",
+};
+
+const EVENT_ICON_LABELS: Record<string, string> = {
+  funded: "Funded",
+  evidence: "Evidence",
+  disputed: "Disputed",
+  settled: "Settled",
+};
+
+const DEFAULT_EVENT_ICON: IconName = "circle";
+
+function getEventIcon(eventType: string): IconName {
+  return EVENT_ICONS[eventType] ?? DEFAULT_EVENT_ICON;
+}
+
+function getEventIconLabel(eventType: string): string {
+  return EVENT_ICON_LABELS[eventType] ?? "Timeline event";
+}
+
+function StatusIcon({
+  status,
+  eventType,
+}: {
+  status: TransactionEventStatus;
+  eventType: string;
+}) {
+  const iconName = getEventIcon(eventType);
+  const label = getEventIconLabel(eventType);
+
+  if (status === "pending") {
     return (
-      <svg
-        className="w-3.5 h-3.5"
-        viewBox="0 0 14 14"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M2.5 7l3 3 6-6" />
-      </svg>
+      <span
+        role="img"
+        aria-label={label}
+        className="w-2 h-2 rounded-full bg-current/30 block"
+      />
     );
   }
 
-  if (status === "active") {
-    return <span className="w-2 h-2 rounded-full bg-current block" />;
-  }
-
-  return <span className="w-2 h-2 rounded-full bg-current/30 block" />;
+  return (
+    <Icon
+      name={iconName}
+      size={14}
+      aria-label={label}
+      className="w-3.5 h-3.5"
+    />
+  );
 }
 
 const NODE_STYLES: Record<TransactionEventStatus, string> = {
@@ -76,7 +107,7 @@ export function TimelineEventItem({
       <div
         className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border transition-all duration-200 ${NODE_STYLES[status]}`}
       >
-        <StatusIcon status={status} />
+        <StatusIcon status={status} eventType={event.type} />
       </div>
 
       {/* Content */}

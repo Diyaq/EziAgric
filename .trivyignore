@@ -1,13 +1,14 @@
 # Trivy ignore list — container & IaC scan exceptions (issue #206).
 #
-# Format: one CVE / misconfig id per line. Every entry MUST be preceded by a
-# `# expires: YYYY-MM-DD` line (UTC). scripts/check-trivyignore-expiry.mjs fails
-# the Container Scan workflow when an entry is past its expiry, forcing the
-# quarterly review.
+# Format: one CVE / misconfig id per line, followed by `exp:YYYY-MM-DD` (UTC).
+# Trivy stops honouring an entry once its `exp:` date passes, so the scan in
+# ci.yml fails again and forces a review. Every entry MUST also be preceded by a
+# matching `# expires: YYYY-MM-DD` line, which the Container Scan workflow
+# validates, and a `# reason:` line.
 #
 # Example:
 #   # expires: 2026-11-30
 #   # reason: base image maintainers have not shipped a fix; not network-exposed. Tracking: #1234
-#   CVE-2025-00000
+#   CVE-2025-00000 exp:2026-11-30
 #
 # (No active exceptions.)

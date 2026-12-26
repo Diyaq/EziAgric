@@ -13,6 +13,7 @@ export interface TabsProps<T extends React.Key = string> {
   onChange: (value: T) => void;
   variant?: "underline" | "bordered";
   className?: string;
+  idPrefix?: string;
 }
 
 export function Tabs<T extends React.Key = string>({
@@ -21,7 +22,11 @@ export function Tabs<T extends React.Key = string>({
   onChange,
   variant = "underline",
   className = "",
+  idPrefix = "tabs",
 }: TabsProps<T>) {
+  const tabId = (index: number) => `${idPrefix}-tab-${index}`;
+  const panelId = (index: number) => `${idPrefix}-panel-${index}`;
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     const tabs = Array.from(
       event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
@@ -43,6 +48,11 @@ export function Tabs<T extends React.Key = string>({
       case "End":
         next = tabs.length - 1;
         break;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        onChange(items[current].value);
+        return;
       default:
         return;
     }
@@ -54,15 +64,17 @@ export function Tabs<T extends React.Key = string>({
 
   return (
     <div role="tablist" onKeyDown={handleKeyDown} className={`flex gap-2 ${variant === "underline" ? "border-b border-border-default pb-px" : ""} ${className}`}>
-      {items.map((item) => {
+      {items.map((item, index) => {
         const isActive = activeValue === item.value;
 
         if (variant === "underline") {
           return (
             <button
               key={item.value}
+              id={tabId(index)}
               onClick={() => onChange(item.value)}
               aria-selected={isActive}
+              aria-controls={panelId(index)}
               role="tab"
               tabIndex={isActive ? 0 : -1}
               className={`pb-3 px-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 ${
@@ -80,8 +92,10 @@ export function Tabs<T extends React.Key = string>({
         return (
           <button
             key={item.value}
+            id={tabId(index)}
             onClick={() => onChange(item.value)}
             aria-selected={isActive}
+            aria-controls={panelId(index)}
             role="tab"
             tabIndex={isActive ? 0 : -1}
             className={`text-xs font-semibold uppercase tracking-widest pb-px transition-colors focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 ${
