@@ -231,6 +231,32 @@ immediately and remove it from history.
   description why no diagram changed when that is not obvious — see
   [docs/architecture/README.md](docs/architecture/README.md).
 
+## Component stories (Storybook)
+
+Shared frontend components are documented in [Storybook](https://storybook.js.org/).
+Browse them locally with:
+
+```sh
+cd frontend && pnpm install && pnpm storybook
+```
+
+Storybook opens on `http://localhost:6006`; use the **Theme** toolbar button to
+switch between light and dark. Existing stories:
+
+| Component | Stories |
+|---|---|
+| `StatusBadge` (trade lifecycle) | [`frontend/src/components/StatusBadge.stories.tsx`](frontend/src/components/StatusBadge.stories.tsx) |
+| `StatusBadge` (UI kit) | [`frontend/src/components/ui/StatusBadge.stories.tsx`](frontend/src/components/ui/StatusBadge.stories.tsx) |
+| `TradeTimeline` | [`frontend/src/components/trade/TradeTimeline.stories.tsx`](frontend/src/components/trade/TradeTimeline.stories.tsx) |
+| `FinancialSummary` | [`frontend/src/components/trade/FinancialSummary.stories.tsx`](frontend/src/components/trade/FinancialSummary.stories.tsx) |
+| `VaultSidebar` | [`frontend/src/components/trade/VaultSidebar.stories.tsx`](frontend/src/components/trade/VaultSidebar.stories.tsx) |
+| `CountdownTimer` | [`frontend/src/components/CountdownTimer.stories.tsx`](frontend/src/components/CountdownTimer.stories.tsx) |
+
+When you add or change a shared component, add or update the `*.stories.tsx` file
+next to it, with one story per variant. CI builds Storybook on every pull request
+that touches `frontend/`, and a broken story fails the Frontend Required Gate. Run
+the same build locally with `pnpm build-storybook`.
+
 ## Load testing
 
 Write-path load tests live under `k6/` and use [k6](https://k6.io). Each scenario targets one endpoint group:
@@ -257,6 +283,18 @@ K6_API_URL=http://localhost:4000 K6_AUTH_TOKEN=<token> k6 run k6/deposit.js
 
 Add a new scenario file when introducing a new write endpoint expected to receive high traffic.
 See #690 for the initial k6 coverage milestone.
+
+## Testnet faucet (dev only)
+
+When testing the full trade flow locally you will need testnet cNGN. A hidden
+dev-only page at `/dev/faucet` (`frontend/src/pages/dev/faucet.tsx`) drips
+100 testnet cNGN to the connected wallet.
+
+- The page only renders when `NEXT_PUBLIC_STELLAR_NETWORK=testnet`; on any other
+  network it is not available.
+- Connect your wallet, then click **Drip 100 cNGN**. The page calls the backend
+  faucet endpoint (`@endpoint POST /api/v1/faucet/drip`) and shows a success or
+  error toast with the result.
 
 ## Where do implementation and PR notes go?
 

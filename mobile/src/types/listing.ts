@@ -1,4 +1,4 @@
-export type ListingStatus = 'Available' | 'Reserved' | 'Sold';
+export type ListingStatus = 'ACTIVE' | 'SOLD' | 'EXPIRED' | 'REMOVED';
 
 export interface Listing {
   id: string;
@@ -26,8 +26,6 @@ export interface ListingFilters {
   maxQuantity?: number;
   /** Free-text search. */
   q?: string;
-  /** Filter by listing status. Defaults to Available on the backend. */
-  status?: ListingStatus;
 }
 
 export interface ListingPage {

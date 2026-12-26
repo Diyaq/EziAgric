@@ -7,6 +7,8 @@ export type RootStackParamList = {
   CoopHome: { coopId: string };
   TradeDetail: { tradeId: string };
   DisputeDetail: { id: string };
+  /** #1050 — the user's past and ongoing disputes. */
+  DisputeHistory: undefined;
   /** #433 — optional prefill when starting a trade from a listing. */
   CreateTrade: { prefill?: TradePrefill } | undefined;
   /** #432 — marketplace browse and listing detail. */

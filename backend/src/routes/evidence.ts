@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
+import { idempotencyMiddleware } from '../middleware/idempotency';
 import { validate } from '../middleware/validate';
 
 const router = Router();
@@ -30,6 +31,7 @@ const evidenceSchema = z.object({
 router.post(
   '/',
   authenticate,
+  idempotencyMiddleware,
   validate(evidenceSchema),
   async (req: Request, res: Response) => {
     const { podId, cid, description } = req.body as z.infer<typeof evidenceSchema>;

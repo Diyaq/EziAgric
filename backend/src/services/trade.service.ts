@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Prisma, PrismaClient, Trade, TradeStatus, DisputeStatus } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
 import { ContractService } from "./contract.service";
+import { shareToBps, type SellerShareInput } from "../schemas/domain/trade";
 import { appLogger } from "../middleware/logger";
 import { TracingHelper } from "../config/tracing";
 import { formatStroopsToDecimal, parseDecimalToStroops } from "../lib/money";
@@ -83,10 +84,11 @@ export interface CreatePendingTradeInput {
   tradeId: string;
   buyerAddress: string;
   sellerAddress: string;
+  /** Set for multi-seller trades. `sellerAddress` is then the first seller. */
+  sellers?: SellerShareInput[];
   amountUsdc: string;
   buyerLossBps: number;
   sellerLossBps: number;
-  listingId?: string;
 }
 
 export type TradeListFilters = {
@@ -100,7 +102,7 @@ type TradeDatabase = Pick<
   PrismaClient,
   "trade" | "dispute" | "disputeCategory" | "tradeFlag"
 > &
-  Partial<Pick<PrismaClient, "userWatchlist" | "listing">>;
+  Partial<Pick<PrismaClient, "userWatchlist" | "tradeSeller">>;
 
 export class TradeAccessDeniedError extends Error {
   constructor() {
@@ -176,34 +178,27 @@ export class TradeService {
       userId: sanitizeLogField(input.buyerAddress)
     });
 
-    const { listingId, ...tradeInput } = input;
-
-    const trade = await this.prisma.$transaction(async (tx) => {
-      if (listingId) {
-        const listingDelegate = (tx as unknown as { listing?: PrismaClient["listing"] }).listing;
-        if (listingDelegate) {
-          // Only reserve listings that are still Available; the conditional
-          // update prevents double-reserving under concurrent trade creation.
-          const reserved = await listingDelegate.updateMany({
-            where: { id: listingId, status: "Available" },
-            data: { status: "Reserved" },
-          });
-          if (reserved.count === 0) {
-            throw new Error(`Listing ${listingId} is not available for trade`);
-          }
-        }
-      }
-
-      return tx.trade.create({
-        data: {
-          ...tradeInput,
-          // Mirror the legacy amount into the asset-agnostic columns so new
-          // rows are readable through both fields during the transition.
-          amount: tradeInput.amountUsdc,
-          assetCode: DEFAULT_SETTLEMENT_ASSET_CODE,
-          status: TradeStatus.PENDING_SIGNATURE,
-        },
-      });
+    const { sellers, ...tradeInput } = input;
+    const trade = await this.prisma.trade.create({
+      data: {
+        ...tradeInput,
+        // Mirror the legacy amount into the asset-agnostic columns so new
+        // rows are readable through both fields during the transition.
+        amount: input.amountUsdc,
+        assetCode: DEFAULT_SETTLEMENT_ASSET_CODE,
+        status: TradeStatus.PENDING_SIGNATURE,
+        ...(sellers
+          ? {
+              sellers: {
+                create: sellers.map((seller, position) => ({
+                  address: seller.address.toLowerCase(),
+                  shareBps: shareToBps(seller.sharePercent),
+                  position,
+                })),
+              },
+            }
+          : {}),
+      },
     });
     // KPI: record the pending creation so the funnel tracks attempts from the
     // DB side (the on-chain TradeCreated event handler records "created" again
@@ -212,29 +207,20 @@ export class TradeService {
     return trade;
   }
 
-  /**
-   * Mark the listing associated with a trade as Sold once the trade completes.
-   * Only transitions listings that are currently Reserved.
-   */
-  async markListingSoldForTrade(tradeId: string): Promise<void> {
-    const listingDelegate = (this.prisma as unknown as { listing?: PrismaClient["listing"] }).listing;
-    if (!listingDelegate) {
-      return;
-    }
-
-    const trade = await this.prisma.trade.findFirst({
-      where: { tradeId },
-      select: { listingId: true } as Prisma.TradeSelect,
+  /** Matches every trade the address takes part in, including as a co-seller. */
+  private async participantFilter(address: string): Promise<Prisma.TradeWhereInput[]> {
+    const conditions: Prisma.TradeWhereInput[] = [
+      { buyerAddress: address },
+      { sellerAddress: address },
+    ];
+    const shares = await this.prisma.tradeSeller?.findMany({
+      where: { address: address.toLowerCase() },
+      select: { tradeId: true },
     });
-    const listingId = (trade as { listingId?: string | null } | null)?.listingId;
-    if (!listingId) {
-      return;
+    if (shares?.length) {
+      conditions.push({ tradeId: { in: shares.map((share) => share.tradeId) } });
     }
-
-    await listingDelegate.updateMany({
-      where: { id: listingId, status: "Reserved" },
-      data: { status: "Sold" },
-    });
+    return conditions;
   }
 
   async listUserTrades(address: string, filters: TradeListFilters) {
@@ -244,7 +230,7 @@ export class TradeService {
     const orderBy = this.parseSort(filters.sort);
 
     const where: Prisma.TradeWhereInput = {
-      OR: [{ buyerAddress: address }, { sellerAddress: address }],
+      OR: await this.participantFilter(address),
       ...(filters.status ? { status: filters.status } : {}),
     };
 
@@ -332,22 +318,39 @@ export class TradeService {
       return null;
     }
 
+    const sellers =
+      (await this.prisma.tradeSeller?.findMany({
+        where: { tradeId: trade.tradeId },
+        orderBy: { position: "asc" },
+      })) ?? [];
+
     const caller = callerAddress.toLowerCase();
     if (
       trade.buyerAddress.toLowerCase() !== caller &&
       trade.sellerAddress.toLowerCase() !== caller &&
+      !sellers.some((seller) => seller.address === caller) &&
       !parseAdminPubkeys().has(caller)
     ) {
       throw new TradeAccessDeniedError();
     }
 
-    return serializeTrade(trade);
+    return {
+      ...serializeTrade(trade),
+      ...(sellers.length > 0
+        ? {
+            sellers: sellers.map((seller) => ({
+              address: seller.address,
+              sharePercent: seller.shareBps / 100,
+            })),
+          }
+        : {}),
+    };
   }
 
   async getUserStats(address: string) {
     const trades = await this.prisma.trade.findMany({
       where: {
-        OR: [{ buyerAddress: address }, { sellerAddress: address }],
+        OR: await this.participantFilter(address),
       },
       select: {
         amount: true,

@@ -21,6 +21,9 @@ yarn.lock
 # production
 /build
 
+# storybook
+/storybook-static/
+
 # misc
 .DS_Store
 *.pem
