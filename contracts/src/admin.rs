@@ -122,3 +122,11 @@ pub fn is_mediator(env: &Env, mediator: &Address) -> bool {
         .unwrap_or_else(|| Vec::new(env));
     mediators.contains(mediator)
 }
+
+/// Returns all currently registered mediator addresses.
+pub fn get_mediator_list(env: &Env) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Mediators)
+        .unwrap_or_else(|| Vec::new(env))
+}

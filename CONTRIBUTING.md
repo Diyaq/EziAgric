@@ -277,6 +277,18 @@ K6_API_URL=http://localhost:4000 K6_AUTH_TOKEN=<token> k6 run k6/deposit.js
 Add a new scenario file when introducing a new write endpoint expected to receive high traffic.
 See #690 for the initial k6 coverage milestone.
 
+## Testnet faucet (dev only)
+
+When testing the full trade flow locally you will need testnet cNGN. A hidden
+dev-only page at `/dev/faucet` (`frontend/src/pages/dev/faucet.tsx`) drips
+100 testnet cNGN to the connected wallet.
+
+- The page only renders when `NEXT_PUBLIC_STELLAR_NETWORK=testnet`; on any other
+  network it is not available.
+- Connect your wallet, then click **Drip 100 cNGN**. The page calls the backend
+  faucet endpoint (`@endpoint POST /api/v1/faucet/drip`) and shows a success or
+  error toast with the result.
+
 ## Where do implementation and PR notes go?
 
 Do **not** add implementation notes, PR summaries, or wave/issue write-ups to the repository root. The root should only contain project-level files (e.g. `README.md`, `CONTRIBUTING.md`, `LICENSE`, config files).
