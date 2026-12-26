@@ -10,4 +10,13 @@ export const updateProfileSchema = z.object({
   avatarUrl: z.string().url("Invalid URL").optional(),
 });
 
+export const searchUsersQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(3, "Search query must be at least 3 characters")
+    .max(56, "Search query must be 56 characters or fewer")
+    .regex(/^[\p{L}\p{N} ._-]+$/u, "Search query contains invalid characters"),
+});
+
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

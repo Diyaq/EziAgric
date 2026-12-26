@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 
+import {
+  getBiometricsPreference,
+  getLoginCapabilities,
+  saveBiometricsPreference,
+} from '../services/authService';
+
 /**
- * Only the user's preference is persisted here. An authentication result is
+ * Only the user's preference is persisted (in SecureStore). An authentication result is
  * never cached: every protected action calls `authenticate` again so the OS
  * prompts on each use, even if an earlier action succeeded in this session.
  */
-export const BIOMETRICS_PREFERENCE_KEY = 'amana:biometrics_enabled';
-
 export interface UseBiometricsResult {
   /** Biometric hardware is present and the user has enrolled credentials. */
   isAvailable: boolean;
@@ -33,20 +36,16 @@ export function useBiometrics(): UseBiometricsResult {
 
     const hydrate = async () => {
       try {
-        const [stored, hardware, enrolled, enrolledLevel] = await Promise.all([
-          AsyncStorage.getItem(BIOMETRICS_PREFERENCE_KEY),
-          LocalAuthentication.hasHardwareAsync(),
-          LocalAuthentication.isEnrolledAsync(),
-          LocalAuthentication.getEnrolledLevelAsync(),
+        const [preference, capabilities] = await Promise.all([
+          getBiometricsPreference(),
+          getLoginCapabilities(),
         ]);
         if (!active) return;
-        setEnabledState(stored !== 'false');
-        setIsAvailable(hardware && enrolled);
+        setEnabledState(preference !== false);
+        setIsAvailable(capabilities.biometrics);
         // A PIN/pattern/password counts as a secure fallback even when no
         // biometric credential is enrolled.
-        setIsDeviceSecure(
-          enrolledLevel !== LocalAuthentication.SecurityLevel.NONE
-        );
+        setIsDeviceSecure(capabilities.deviceSecure);
       } catch {
         // Fail closed: keep biometrics enabled and let the OS decide whether
         // a prompt is possible. No authentication state is persisted.
@@ -69,10 +68,7 @@ export function useBiometrics(): UseBiometricsResult {
   const setBiometricsEnabled = useCallback(async (enabled: boolean) => {
     setEnabledState(enabled);
     try {
-      await AsyncStorage.setItem(
-        BIOMETRICS_PREFERENCE_KEY,
-        enabled ? 'true' : 'false',
-      );
+      await saveBiometricsPreference(enabled);
     } catch (error) {
       setEnabledState(!enabled);
       throw error;

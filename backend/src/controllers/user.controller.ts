@@ -1,6 +1,12 @@
 import { Response, NextFunction } from "express";
 import { AuthRequest } from "../services/auth.service";
-import { findOrCreateUser, updateUser, getPublicProfile, deactivateUser } from "../services/user.service";
+import {
+  findOrCreateUser,
+  updateUser,
+  getPublicProfile,
+  deactivateUser,
+  searchUsers as searchUsersByQuery,
+} from "../services/user.service";
 import { AppError, ErrorCode } from "../errors/errorCodes";
 
 /**
@@ -56,6 +62,19 @@ export async function deactivateMe(req: AuthRequest, res: Response, next: NextFu
   try {
     const result = await deactivateUser(callerWalletAddress);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Search users by display name, cooperative or partial wallet address.
+ * GET /users/search?q=
+ */
+export async function searchUsers(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const users = await searchUsersByQuery(String(req.query.q));
+    res.json({ users });
   } catch (err) {
     next(err);
   }

@@ -201,6 +201,21 @@ export class ReputationService {
   }
 
   /**
+   * Computes the current trust score of several wallets, keyed by lowercase
+   * address. Wallets without any activity get the base score.
+   */
+  async getTrustScores(walletAddresses: string[]): Promise<Map<string, number>> {
+    const addresses = [...new Set(walletAddresses.map((a) => a.toLowerCase()))];
+    const scores = await Promise.all(
+      addresses.map(async (address) => {
+        const factors = await this.getFactors(address);
+        return [address, ReputationService.calculateTrustScore(factors).score] as const;
+      }),
+    );
+    return new Map(scores);
+  }
+
+  /**
    * Recomputes and persists the trust score for a wallet. Intended to be
    * called on trade completion and dispute resolution events so the stored
    * score reflects the latest state within the 1-minute SLA.

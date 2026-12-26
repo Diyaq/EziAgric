@@ -96,9 +96,11 @@ For production upgrades, these compatibility expectations must remain stable:
 - Legacy mediator compatibility is preserved:
   - `set_mediator()` legacy slot continues to interoperate with `add_mediator()` registry entries.
   - `remove_mediator()` continues clearing both legacy and registry paths when applicable.
+  - The mediator stake defaults to zero, so existing mediators are unaffected until an admin calls `set_mediator_stake_amount()`.
 - Legacy evidence accessor compatibility is preserved:
   - `get_evidence_list()` is the primary API.
   - `get_evidence()` remains available for legacy clients.
+  - Records written before content hashes existed (`EvidenceList`) are returned with `content_hash: None`; new submissions are stored under `EvidenceListV2(u64)`.
 
 ### Safe rollout guidance for cNGN production
 

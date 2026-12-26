@@ -3,7 +3,7 @@
 
 use super::*;
 use soroban_sdk::testutils::{Address as _, Deployer as _, Ledger as _};
-use soroban_sdk::{Address, Env, String, Vec, token};
+use soroban_sdk::{Address, BytesN, Env, String, Vec, token};
 
 // -----------------------------------------------------------------------
 // Helpers
@@ -11,6 +11,10 @@ use soroban_sdk::{Address, Env, String, Vec, token};
 
 fn mock_reason(env: &Env, reason: &str) -> String {
     String::from_str(env, reason)
+}
+
+fn mock_content_hash(env: &Env) -> BytesN<32> {
+    BytesN::from_array(env, &[7; 32])
 }
 
 fn setup_funded_trade(
@@ -2324,8 +2328,8 @@ fn test_integration_full_lifecycle_50_50_split() {
     let seller_ipfs = soroban_sdk::String::from_str(&s.env, "QmSellerEvidenceHash");
     let seller_desc = soroban_sdk::String::from_str(&s.env, "Seller proof of shipment");
 
-    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs, &buyer_desc);
-    client.submit_evidence(&trade_id, &s.seller, &seller_ipfs, &seller_desc);
+    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs, &mock_content_hash(&s.env), &buyer_desc);
+    client.submit_evidence(&trade_id, &s.seller, &seller_ipfs, &mock_content_hash(&s.env), &seller_desc);
 
     // Evidence retrievable on-chain via new list API
     let evidence_list = client.get_evidence_list(&trade_id);
@@ -2403,7 +2407,7 @@ fn test_integration_full_lifecycle_full_seller_payout() {
     // Seller submits evidence; buyer submits none
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmSellerProofOfDelivery");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Delivery confirmation");
-    client.submit_evidence(&trade_id, &s.seller, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.seller, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 
     let evidence_list = client.get_evidence_list(&trade_id);
     assert_eq!(evidence_list.len(), 1);
@@ -2446,7 +2450,7 @@ fn test_integration_full_lifecycle_full_buyer_refund() {
 
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmBuyerProofNonDelivery");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Proof seller never delivered");
-    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 
     client.resolve_dispute(&trade_id, &s.mediator, &0_u32);
 
@@ -2502,7 +2506,7 @@ fn test_cannot_submit_evidence_before_dispute_raised() {
     // Trade is Funded, not Disputed
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmPrematureEvidence");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Premature attempt");
-    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 }
 
 /// Cannot resolve a dispute that was never raised (trade is Funded, not Disputed).
@@ -2553,7 +2557,7 @@ fn test_stranger_cannot_submit_evidence() {
     let stranger = Address::generate(&s.env);
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmMaliciousAttempt");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Malicious evidence");
-    client.submit_evidence(&trade_id, &stranger, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &stranger, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 }
 
 // -----------------------------------------------------------------------
@@ -2576,7 +2580,7 @@ fn test_buyer_can_submit_evidence_during_dispute() {
     s.env.ledger().with_mut(|l| l.timestamp = 2_000);
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmBuyerEvidence123");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Payment proof");
-    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 
     // Verify evidence was stored
     let evidence_list = client.get_evidence_list(&trade_id);
@@ -2605,25 +2609,25 @@ fn test_multiple_evidence_entries_accumulate() {
     s.env.ledger().with_mut(|l| l.timestamp = 2_000);
     let buyer_ipfs_1 = soroban_sdk::String::from_str(&s.env, "QmBuyerEvidence1");
     let buyer_desc_1 = soroban_sdk::String::from_str(&s.env, "Payment receipt");
-    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs_1, &buyer_desc_1);
+    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs_1, &mock_content_hash(&s.env), &buyer_desc_1);
 
     // Seller submits evidence
     s.env.ledger().with_mut(|l| l.timestamp = 3_000);
     let seller_ipfs = soroban_sdk::String::from_str(&s.env, "QmSellerEvidence1");
     let seller_desc = soroban_sdk::String::from_str(&s.env, "Shipping label");
-    client.submit_evidence(&trade_id, &s.seller, &seller_ipfs, &seller_desc);
+    client.submit_evidence(&trade_id, &s.seller, &seller_ipfs, &mock_content_hash(&s.env), &seller_desc);
 
     // Buyer submits second evidence
     s.env.ledger().with_mut(|l| l.timestamp = 4_000);
     let buyer_ipfs_2 = soroban_sdk::String::from_str(&s.env, "QmBuyerEvidence2");
     let buyer_desc_2 = soroban_sdk::String::from_str(&s.env, "Communication logs");
-    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs_2, &buyer_desc_2);
+    client.submit_evidence(&trade_id, &s.buyer, &buyer_ipfs_2, &mock_content_hash(&s.env), &buyer_desc_2);
 
     // Mediator submits evidence
     s.env.ledger().with_mut(|l| l.timestamp = 5_000);
     let mediator_ipfs = soroban_sdk::String::from_str(&s.env, "QmMediatorAnalysis");
     let mediator_desc = soroban_sdk::String::from_str(&s.env, "Case analysis");
-    client.submit_evidence(&trade_id, &s.mediator, &mediator_ipfs, &mediator_desc);
+    client.submit_evidence(&trade_id, &s.mediator, &mediator_ipfs, &mock_content_hash(&s.env), &mediator_desc);
 
     // Verify all evidence is stored in chronological order
     let evidence_list = client.get_evidence_list(&trade_id);
@@ -2665,7 +2669,7 @@ fn test_evidence_submission_fails_if_not_in_dispute() {
     // Trade is Funded, not Disputed
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmEarlyEvidence");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Too early");
-    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 }
 
 // -----------------------------------------------------------------------
@@ -2747,7 +2751,7 @@ fn test_evidence_submission_fails_after_dispute_resolved() {
     s.env.ledger().with_mut(|l| l.timestamp = 3_000);
     let ipfs_hash = soroban_sdk::String::from_str(&s.env, "QmLateEvidence");
     let desc_hash = soroban_sdk::String::from_str(&s.env, "Too late");
-    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &desc_hash);
+    client.submit_evidence(&trade_id, &s.buyer, &ipfs_hash, &mock_content_hash(&s.env), &desc_hash);
 }
 
 /// Evidence list is empty for trades without disputes.
@@ -2898,7 +2902,7 @@ fn test_complete_dispute_lifecycle_with_evidence() {
         soroban_sdk::String::from_str(&env, "QmBuyerEvidence_PhotosOfDamagedGoods");
     let buyer_desc =
         soroban_sdk::String::from_str(&env, "Photos showing damaged agricultural products");
-    client.submit_evidence(&trade_id, &buyer, &buyer_evidence, &buyer_desc);
+    client.submit_evidence(&trade_id, &buyer, &buyer_evidence, &mock_content_hash(&env), &buyer_desc);
 
     // Step 5: Seller submits counter-evidence
     env.ledger().with_mut(|l| l.timestamp = 5_000);
@@ -2908,7 +2912,7 @@ fn test_complete_dispute_lifecycle_with_evidence() {
         &env,
         "Proof of proper packaging and shipping documentation",
     );
-    client.submit_evidence(&trade_id, &seller, &seller_evidence, &seller_desc);
+    client.submit_evidence(&trade_id, &seller, &seller_evidence, &mock_content_hash(&env), &seller_desc);
 
     // Step 6: Register mediator and submit independent evidence
     let mediator = Address::generate(&env);
@@ -2918,7 +2922,7 @@ fn test_complete_dispute_lifecycle_with_evidence() {
     let mediator_evidence =
         soroban_sdk::String::from_str(&env, "QmMediatorEvidence_InspectionReport");
     let mediator_desc = soroban_sdk::String::from_str(&env, "Independent inspection findings");
-    client.submit_evidence(&trade_id, &mediator, &mediator_evidence, &mediator_desc);
+    client.submit_evidence(&trade_id, &mediator, &mediator_evidence, &mock_content_hash(&env), &mediator_desc);
 
     // Verify all evidence is recorded
     let evidence_list = client.get_evidence_list(&trade_id);
@@ -5271,7 +5275,7 @@ fn test_evidence_fifo_order_5_submissions() {
             .with_mut(|l| l.timestamp = 2_000 + i as u64 * 100);
         let ipfs = String::from_str(&env, h);
         let desc = String::from_str(&env, "desc");
-        client.submit_evidence(&trade_id, &buyer, &ipfs, &desc);
+        client.submit_evidence(&trade_id, &buyer, &ipfs, &mock_content_hash(&env), &desc);
     }
 
     let list = client.get_evidence_list(&trade_id);
@@ -5308,7 +5312,7 @@ fn test_evidence_order_matches_submission_order_mixed_parties() {
             .with_mut(|l| l.timestamp = 2_000 + i as u64 * 100);
         let ipfs = String::from_str(&env, hash);
         let desc = String::from_str(&env, "desc");
-        client.submit_evidence(&trade_id, party, &ipfs, &desc);
+        client.submit_evidence(&trade_id, party, &ipfs, &mock_content_hash(&env), &desc);
     }
 
     let list = client.get_evidence_list(&trade_id);
@@ -5333,10 +5337,10 @@ fn test_evidence_hash_immutable_after_submission() {
 
     let original_hash = String::from_str(&env, "QmOriginalHash");
     let desc = String::from_str(&env, "desc");
-    client.submit_evidence(&trade_id, &buyer, &original_hash, &desc);
+    client.submit_evidence(&trade_id, &buyer, &original_hash, &mock_content_hash(&env), &desc);
 
     let new_hash = String::from_str(&env, "QmAttemptedOverwrite");
-    client.submit_evidence(&trade_id, &buyer, &new_hash, &desc);
+    client.submit_evidence(&trade_id, &buyer, &new_hash, &mock_content_hash(&env), &desc);
 
     let list = client.get_evidence_list(&trade_id);
     assert_eq!(list.len(), 2, "should have 2 records, not 1 overwritten");
@@ -5445,7 +5449,7 @@ fn test_evidence_stranger_cannot_submit() {
     let stranger = Address::generate(&env);
     let ipfs = String::from_str(&env, "QmStrangerEvidence");
     let desc = String::from_str(&env, "desc");
-    client.submit_evidence(&trade_id, &stranger, &ipfs, &desc);
+    client.submit_evidence(&trade_id, &stranger, &ipfs, &mock_content_hash(&env), &desc);
 }
 
 /// Evidence: mediator (via add_mediator) can submit evidence.
@@ -5459,7 +5463,7 @@ fn test_evidence_registered_mediator_can_submit() {
 
     let ipfs = String::from_str(&env, "QmMediatorEvidence");
     let desc = String::from_str(&env, "mediator analysis");
-    client.submit_evidence(&trade_id, &mediator, &ipfs, &desc);
+    client.submit_evidence(&trade_id, &mediator, &ipfs, &mock_content_hash(&env), &desc);
 
     let list = client.get_evidence_list(&trade_id);
     assert_eq!(list.len(), 1);
@@ -5481,7 +5485,7 @@ fn test_evidence_timestamps_ascending() {
         env.ledger().with_mut(|l| l.timestamp = ts);
         let ipfs = String::from_str(&env, hashes[i]);
         let desc = String::from_str(&env, "desc");
-        client.submit_evidence(&trade_id, &buyer, &ipfs, &desc);
+        client.submit_evidence(&trade_id, &buyer, &ipfs, &mock_content_hash(&env), &desc);
     }
 
     let list = client.get_evidence_list(&trade_id);
@@ -5503,7 +5507,7 @@ fn test_evidence_preserved_after_resolution() {
 
     let ipfs = String::from_str(&env, "QmPreservedEvidence");
     let desc = String::from_str(&env, "desc");
-    client.submit_evidence(&trade_id, &buyer, &ipfs, &desc);
+    client.submit_evidence(&trade_id, &buyer, &ipfs, &mock_content_hash(&env), &desc);
 
     client.resolve_dispute(&trade_id, &mediator, &10_000_u32);
 

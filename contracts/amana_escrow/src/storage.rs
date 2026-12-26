@@ -93,7 +93,8 @@ pub enum DataKey {
     /// Stores the DisputeRecord created by initiate_dispute() for a given trade.
     /// Stored in **Persistent** storage.
     DisputeData(u64),
-    /// Stores the list of all evidence records submitted for a trade.
+    /// Evidence records submitted before content hashes existed, stored as
+    /// `EvidenceRecordV0`. Read-only since `EvidenceListV2` (#1053).
     /// Stored in **Persistent** storage.
     EvidenceList(u64),
     /// Stores the single VideoProofRecord for a trade (one per trade, immutable once set).
@@ -192,6 +193,18 @@ pub enum DataKey {
     /// Admin-configured maximum trade amount. Absent means use MAX_TRADE_VALUE.
     /// Stored in **Instance** storage; TTL extended via `bump_instance_ttl`.
     MaxTradeAmount,
+    /// Admin-configured cNGN stake a mediator must lock to be registered and to
+    /// rule on disputes (#1042). Absent means zero, i.e. no stake required.
+    /// Stored in **Instance** storage; TTL extended via `bump_instance_ttl`.
+    MediatorStakeAmount,
+    /// cNGN currently locked in the contract as a mediator's stake (#1042).
+    /// Absent means zero. Stored in **Persistent** storage.
+    MediatorStake(Address),
+    /// All evidence records for a trade, including content hashes (#1053).
+    /// Supersedes `EvidenceList`, whose entries keep their original layout and
+    /// are carried over on the trade's next submission.
+    /// Stored in **Persistent** storage.
+    EvidenceListV2(u64),
     /// `Vec<SellerShare>` of a trade opened with `create_multi_seller_trade`
     /// (#1044). Absent for single-seller trades, whose only payee is
     /// `Trade::seller`. Stored in **Persistent** storage.

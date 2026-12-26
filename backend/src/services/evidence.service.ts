@@ -2,6 +2,7 @@ import axios from "axios";
 import { createHash } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../lib/db";
+import { ContractService } from "./contract.service";
 import { IPFSService, ServiceUnavailableError } from "./ipfs.service";
 import { getAdminAllowlistLowercase } from "../lib/accessControl";
 import { env } from "../config/env";
@@ -118,6 +119,7 @@ export class EvidenceService {
         private readonly prisma: EvidenceDatabase = defaultPrisma as unknown as EvidenceDatabase,
         ipfs?: IPFSService,
         scanner?: EvidenceScanner,
+        private readonly contract: Pick<ContractService, "buildSubmitEvidenceTx"> = new ContractService(),
     ) {
         this.ipfs = ipfs ?? new IPFSService();
         this.scanner = scanner ?? new NoopEvidenceScanner();
@@ -222,6 +224,10 @@ export class EvidenceService {
      *
      * The client must supply the SHA-256 of the payload; it is recomputed
      * server-side and the upload is rejected on mismatch before pinning.
+     *
+     * For disputed trades the result carries an unsigned `submit_evidence`
+     * transaction anchoring the CID and content hash on-chain; the uploader
+     * signs and submits it. The contract rejects evidence in any other status.
      */
     async uploadVideoEvidence(
         tradeId: string,
@@ -311,7 +317,36 @@ export class EvidenceService {
             cid,
             contentHash: computedHash,
             ipfsUrl: this.resolveGatewayUrl(cid),
+            unsignedXdr:
+                trade.status === "DISPUTED"
+                    ? await this.buildEvidenceSubmissionXdr(tradeId, callerAddress, cid, computedHash)
+                    : null,
         };
+    }
+
+    /**
+     * Build the on-chain submission for pinned evidence. Returns null on
+     * failure: the upload itself has already succeeded and must not be lost.
+     */
+    private async buildEvidenceSubmissionXdr(
+        tradeId: string,
+        callerAddress: string,
+        cid: string,
+        contentHash: string,
+    ): Promise<string | null> {
+        try {
+            const { unsignedXdr } = await this.contract.buildSubmitEvidenceTx({
+                tradeId,
+                // Sessions carry the address in lowercase; Stellar keys are uppercase.
+                callerAddress: callerAddress.toUpperCase(),
+                cid,
+                contentHash,
+            });
+            return unsignedXdr;
+        } catch (err) {
+            appLogger.error({ err, tradeId, cid }, "Failed to build submit_evidence transaction");
+            return null;
+        }
     }
 
     /**

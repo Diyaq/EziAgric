@@ -5,6 +5,8 @@ pub mod event_schema_tests;
 pub mod fee_update_tests;
 pub mod generated_schema_tests;
 pub mod gas_footprint_tests;
+pub mod evidence_hash_tests;
+pub mod mediator_stake_tests;
 pub mod migration_tests;
 pub mod partial_delivery_tests;
 pub mod trade_data_tests;

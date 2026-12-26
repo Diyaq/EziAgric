@@ -3,7 +3,12 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(),
-  setItem: jest.fn(),
+  removeItem: jest.fn(),
+}));
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
 }));
 
 jest.mock('expo-local-authentication', () => ({
@@ -16,13 +21,21 @@ jest.mock('expo-local-authentication', () => ({
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { BIOMETRICS_PREFERENCE_KEY, useBiometrics } from './useBiometrics';
+import * as SecureStore from 'expo-secure-store';
+import {
+  BIOMETRICS_PREFERENCE_KEY,
+  LEGACY_BIOMETRICS_PREFERENCE_KEY,
+} from '../services/authService';
+import { useBiometrics } from './useBiometrics';
 
-const mockGetItem = AsyncStorage.getItem as jest.MockedFunction<
+const mockLegacyGetItem = AsyncStorage.getItem as jest.MockedFunction<
   typeof AsyncStorage.getItem
 >;
-const mockSetItem = AsyncStorage.setItem as jest.MockedFunction<
-  typeof AsyncStorage.setItem
+const mockGetItem = SecureStore.getItemAsync as jest.MockedFunction<
+  typeof SecureStore.getItemAsync
+>;
+const mockSetItem = SecureStore.setItemAsync as jest.MockedFunction<
+  typeof SecureStore.setItemAsync
 >;
 const mockHasHardware = LocalAuthentication.hasHardwareAsync as jest.MockedFunction<
   typeof LocalAuthentication.hasHardwareAsync
@@ -45,6 +58,7 @@ const failure = { success: false } as LocalAuthentication.LocalAuthenticationRes
 describe('useBiometrics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLegacyGetItem.mockResolvedValue(null);
     mockGetItem.mockResolvedValue(null);
     mockSetItem.mockResolvedValue();
     mockHasHardware.mockResolvedValue(true);
@@ -72,6 +86,19 @@ describe('useBiometrics', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     expect(result.current.biometricsEnabled).toBe(false);
+  });
+
+  it('moves a preference saved in AsyncStorage to SecureStore', async () => {
+    mockLegacyGetItem.mockResolvedValue('false');
+
+    const { result } = renderHook(() => useBiometrics());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.biometricsEnabled).toBe(false);
+    expect(mockSetItem).toHaveBeenCalledWith(BIOMETRICS_PREFERENCE_KEY, 'false');
+    expect(AsyncStorage.removeItem).toHaveBeenCalledWith(
+      LEGACY_BIOMETRICS_PREFERENCE_KEY
+    );
   });
 
   it('reports no biometrics when the device has no enrolled credentials', async () => {

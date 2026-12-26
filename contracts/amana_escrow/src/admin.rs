@@ -2,7 +2,7 @@
 //! guardian registries, pause, asset allowlist, timelocked clawback/upgrade
 //! and configuration getters.
 
-use soroban_sdk::{Address, BytesN, Env, contractimpl, token};
+use soroban_sdk::{Address, BytesN, Env, String, contractimpl, token};
 
 use crate::*;
 
@@ -53,6 +53,7 @@ impl EscrowContract {
     /// Register a single legacy mediator address. Only the admin may call this.
     /// For multi-mediator support, prefer `add_mediator()`.
     /// Emits `MediatorAdded` so governance indexers see every registration path.
+    /// Subject to the same stake requirement as `add_mediator()`.
     pub fn set_mediator(env: Env, mediator: Address) {
         let admin: Address = env
             .storage()
@@ -60,6 +61,7 @@ impl EscrowContract {
             .get(&DataKey::Admin)
             .expect("Not initialized");
         admin.require_auth();
+        Self::require_mediator_stake(&env, &mediator);
         env.storage().instance().set(&DataKey::Mediator, &mediator);
         // Also register in the per-address registry so is_mediator() reflects this.
         env.storage()
@@ -77,6 +79,10 @@ impl EscrowContract {
 
     /// Add `mediator_address` to the approved mediator registry.
     /// Admin only. Emits `MediatorAdded`.
+    ///
+    /// When a stake is configured, the mediator must already have locked it via
+    /// `deposit_mediator_stake()`. Staking is a separate call so that each
+    /// transaction needs only one signer.
     pub fn add_mediator(env: Env, mediator_address: Address) {
         let admin: Address = env
             .storage()
@@ -84,6 +90,7 @@ impl EscrowContract {
             .get(&DataKey::Admin)
             .expect("Not initialized");
         admin.require_auth();
+        Self::require_mediator_stake(&env, &mediator_address);
         env.storage()
             .persistent()
             .set(&DataKey::MediatorRegistry(mediator_address.clone()), &true);
@@ -96,6 +103,7 @@ impl EscrowContract {
     /// Remove `mediator_address` from the approved mediator registry.
     /// Also clears the legacy single-mediator slot if it holds the same address,
     /// ensuring revocation is complete regardless of which registration path was used.
+    /// Any remaining stake is returned to the mediator.
     /// Admin only. Emits `MediatorRemoved`.
     pub fn remove_mediator(env: Env, mediator_address: Address) {
         let admin: Address = env
@@ -121,6 +129,11 @@ impl EscrowContract {
             }
         }
 
+        // A failed refund (e.g. the mediator dropped their cNGN trustline) must
+        // not let them block their own removal. The stake then stays recorded
+        // and can be claimed later through `withdraw_mediator_stake()`.
+        Self::return_mediator_stake(&env, &mediator_address);
+
         MediatorRemovedEvent {
             mediator: mediator_address,
         }
@@ -134,6 +147,152 @@ impl EscrowContract {
             .persistent()
             .get::<_, bool>(&DataKey::MediatorRegistry(address))
             .unwrap_or(false)
+    }
+
+    // -----------------------------------------------------------------------
+    // Mediator stake (#1042)
+    // -----------------------------------------------------------------------
+
+    /// Set the cNGN stake required of every mediator. Admin only.
+    ///
+    /// Zero (the default) disables the requirement. Raising the amount also
+    /// affects mediators who are already registered: they cannot rule on
+    /// disputes until they top up via `deposit_mediator_stake()`.
+    pub fn set_mediator_stake_amount(env: Env, mediator_stake_amount: i128) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Not initialized");
+        admin.require_auth();
+        assert!(
+            mediator_stake_amount >= 0,
+            "mediator_stake_amount must be non-negative"
+        );
+
+        let old_amount = Self::get_mediator_stake_amount(env.clone());
+        env.storage()
+            .instance()
+            .set(&DataKey::MediatorStakeAmount, &mediator_stake_amount);
+
+        MediatorStakeAmountUpdatedEvent {
+            old_amount,
+            new_amount: mediator_stake_amount,
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
+        Self::bump_instance_ttl(&env);
+    }
+
+    /// Return the cNGN stake required of every mediator. Zero when unset.
+    pub fn get_mediator_stake_amount(env: Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::MediatorStakeAmount)
+            .unwrap_or(0)
+    }
+
+    /// Return the cNGN `mediator` currently has locked as stake.
+    pub fn get_mediator_stake(env: Env, mediator: Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MediatorStake(mediator))
+            .unwrap_or(0)
+    }
+
+    /// Lock cNGN from `mediator`, bringing their stake up to the required amount.
+    ///
+    /// Called by a prospective mediator before the admin registers them, or by
+    /// a registered mediator topping up after a slash or a raised requirement.
+    pub fn deposit_mediator_stake(env: Env, mediator: Address) {
+        Self::assert_not_paused(&env);
+        mediator.require_auth();
+
+        let required = Self::get_mediator_stake_amount(env.clone());
+        let current = Self::get_mediator_stake(env.clone(), mediator.clone());
+        assert!(current < required, "Mediator stake already met");
+        let amount = required - current;
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::MediatorStake(mediator.clone()), &required);
+        token::Client::new(&env, &Self::get_token_contract(env.clone())).transfer(
+            &mediator,
+            &env.current_contract_address(),
+            &amount,
+        );
+
+        MediatorStakeDepositedEvent {
+            mediator,
+            amount,
+            total_stake: required,
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
+        Self::bump_instance_ttl(&env);
+    }
+
+    /// Reclaim a stake while not registered: either the application was never
+    /// approved, or the automatic refund on removal failed. Registered
+    /// mediators cannot withdraw, so they cannot dodge a pending slash.
+    pub fn withdraw_mediator_stake(env: Env, mediator: Address) {
+        mediator.require_auth();
+        assert!(
+            !Self::is_approved_mediator(&env, &mediator),
+            "Registered mediators cannot withdraw their stake"
+        );
+        assert!(
+            Self::return_mediator_stake(&env, &mediator),
+            "No stake returned"
+        );
+        Self::bump_instance_ttl(&env);
+    }
+
+    /// Slash `amount` from a mediator's stake and send it to the treasury.
+    /// Admin only.
+    ///
+    /// `justification` is mandatory and published in the event: the stated
+    /// reason, or a hash / IPFS CID of it. Slashing does not deregister the
+    /// mediator, but they cannot rule again until the stake is topped up.
+    pub fn slash_mediator_stake(env: Env, mediator: Address, amount: i128, justification: String) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .expect("Not initialized");
+        admin.require_auth();
+        assert!(amount > 0, "slash amount must be greater than zero");
+        assert!(
+            !justification.is_empty(),
+            "justification must not be empty"
+        );
+        assert!(
+            justification.len() <= MAX_HASH_LEN,
+            "justification exceeds max length"
+        );
+
+        let stake = Self::get_mediator_stake(env.clone(), mediator.clone());
+        assert!(amount <= stake, "slash amount exceeds mediator stake");
+        let remaining_stake = stake - amount;
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::MediatorStake(mediator.clone()), &remaining_stake);
+        token::Client::new(&env, &Self::get_token_contract(env.clone())).transfer(
+            &env.current_contract_address(),
+            &Self::get_treasury(env.clone()),
+            &amount,
+        );
+
+        MediatorStakeSlashedEvent {
+            mediator,
+            amount,
+            remaining_stake,
+            justification,
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(&env);
+        Self::bump_instance_ttl(&env);
     }
 
     // -----------------------------------------------------------------------
@@ -830,5 +989,48 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::MaxTradeAmount)
             .unwrap_or(MAX_TRADE_VALUE)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal mediator stake helpers (not exported as contract functions)
+// ---------------------------------------------------------------------------
+
+impl EscrowContract {
+    /// Panics unless `mediator` has at least the required stake locked.
+    pub(crate) fn require_mediator_stake(env: &Env, mediator: &Address) {
+        let required = Self::get_mediator_stake_amount(env.clone());
+        if required > 0 {
+            assert!(
+                Self::get_mediator_stake(env.clone(), mediator.clone()) >= required,
+                "Mediator stake below required amount"
+            );
+        }
+    }
+
+    /// Pay a mediator's whole stake back to them. Returns `false`, leaving the
+    /// stake recorded, when there is nothing to return or the transfer fails.
+    fn return_mediator_stake(env: &Env, mediator: &Address) -> bool {
+        let amount = Self::get_mediator_stake(env.clone(), mediator.clone());
+        if amount == 0 {
+            return false;
+        }
+
+        let transfer = token::Client::new(env, &Self::get_token_contract(env.clone()))
+            .try_transfer(&env.current_contract_address(), mediator, &amount);
+        if !matches!(transfer, Ok(Ok(()))) {
+            return false;
+        }
+
+        env.storage()
+            .persistent()
+            .remove(&DataKey::MediatorStake(mediator.clone()));
+        MediatorStakeReturnedEvent {
+            mediator: mediator.clone(),
+            amount,
+            schema_version: EVENT_SCHEMA_VERSION,
+        }
+        .publish(env);
+        true
     }
 }

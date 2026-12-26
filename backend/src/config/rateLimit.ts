@@ -22,6 +22,11 @@ export const RATE_LIMIT_CONFIG = {
     max: env.RATE_LIMIT_USER_MAX,
     message: "Too many user profile requests, try again later.",
   },
+  userSearch: {
+    windowMs: 60 * 1000,
+    max: 20,
+    message: "Too many user searches, try again later.",
+  },
   dispute: {
     windowMs: env.RATE_LIMIT_DISPUTE_WINDOW_MS,
     max: env.RATE_LIMIT_DISPUTE_MAX,
