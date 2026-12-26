@@ -38,7 +38,7 @@ env.storage().instance().set(&DataKey::SchemaVersion, &2u32);
 
 The `DataKey` enum uses named variants. **Always append new variants** — never
 reorder or rename existing ones, as the XDR encoding is keyed by position.
-`DataKey` lives in `src/storage.rs`; `PartialDelivery(u64)` (#349) is the
+`DataKey` lives in `src/storage.rs`; `TradeSellers(u64)` (#1044) is the
 most recently appended variant.
 
 ---

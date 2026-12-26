@@ -87,6 +87,20 @@ export default function ProfileScreen({ route, navigation }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
+        {isSelf && (
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => navigation.navigate('DisputeHistory')}
+            testID="open-dispute-history"
+            accessibilityRole="button"
+            accessibilityLabel="Open dispute history"
+            activeOpacity={0.85}
+          >
+            <Text style={styles.menuItemText}>Dispute History</Text>
+            <Text style={styles.menuItemChevron}>→</Text>
+          </TouchableOpacity>
+        )}
+
         {loading && <ActivityIndicator color="#2d6a2d" size="large" />}
         {error && (
           <View style={styles.errorBanner}>
@@ -184,6 +198,20 @@ const styles = StyleSheet.create({
   backText: { fontSize: 14, color: '#2d6a2d', fontWeight: '500', width: 60 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: '#1a3a1a' },
   content: { padding: 16, gap: 16 },
+  menuItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  menuItemText: { fontSize: 15, fontWeight: '600', color: '#1a3a1a' },
+  menuItemChevron: { fontSize: 16, color: '#2d6a2d' },
   identityCard: {
     backgroundColor: '#fff',
     borderRadius: 12,

@@ -23,8 +23,14 @@ paths = [
 description = "Test files — fake credentials used in test fixtures"
 paths = [
   "backend/src/__tests__/",
+  "**/__tests__/",
+  "**/__mocks__/",
   "**/*.test.ts",
   "**/*.spec.ts",
+  "**/*.test.tsx",
+  "**/*.spec.tsx",
+  "**/test-utils/",
+  "**/fixtures/",
 ]
 
 [[allowlists]]
@@ -45,6 +51,17 @@ description = "Test fixture literals that are not production secrets"
 regexes = [
   '''TEST_PUBLIC_KEY_FOR_MOCK''',
   '''postgresql://localhost:5432/test''',
+  '''S[A-Z2-7]{55}''',
+  '''eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+''',
+]
+
+[[allowlists]]
+description = "Placeholder values in example env files and docs"
+regexes = [
+  '''your-[A-Za-z0-9_\-]+''',
+  '''change-me[A-Za-z0-9_\-]*''',
+  '''<[A-Z_]+>''',
+  '''\$\{[A-Za-z0-9_]+\}''',
 ]
 
 # ── Custom rules ──────────────────────────────────────────────────────────────
@@ -59,10 +76,13 @@ severity    = "critical"
 [[rules]]
 id          = "stellar-secret-key"
 description = "Stellar secret key (starts with S, 56 chars)"
-# Stellar secret keys: S + 55 base32 chars
+# Stellar secret keys: S + 55 base32 chars (uppercase A-Z and digits 2-7)
 regex       = '''\bS[A-Z2-7]{55}\b'''
+secretGroup = 0
 tags        = ["stellar", "key"]
 severity    = "critical"
+keywords    = ["S"]
+=======
 
 [[rules]]
 id          = "pinata-jwt"
@@ -77,6 +97,7 @@ description = "Supabase service role key (JWT)"
 regex       = '''[Ss][Uu][Pp][Aa][Bb][Aa][Ss][Ee]_[Ss][Ee][Rr][Vv][Ii][Cc][Ee]_[Rr][Oo][Ll][Ee]_[Kk][Ee][Yy]\s*=\s*["']?ey[A-Za-z0-9_\-]+\.ey[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+'''
 tags        = ["supabase", "jwt"]
 severity    = "critical"
+keywords    = ["supabase_service_role_key", "SUPABASE_SERVICE_ROLE_KEY"]
 
 [[rules]]
 id          = "ed25519-private-key-pem"

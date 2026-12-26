@@ -12,54 +12,39 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../types/navigation';
-import apiClient from '../api/client';
 import { useAuthStore } from '../stores/authStore';
+import { useBiometrics } from '../hooks/useBiometrics';
+import {
+  getDisputeDetail,
+  resolveDispute,
+  type DisputeDetail,
+  type Resolution,
+} from '../services/disputeService';
 
 type Props = StackScreenProps<RootStackParamList, 'MediatorDisputeReview'>;
-
-type Resolution = 'FAVOR_BUYER' | 'FAVOR_SELLER' | 'SPLIT';
-
-interface EvidenceItem {
-  id: string;
-  mediaType: 'video' | 'photo';
-  fileName: string;
-  fileHash: string;
-  uploadedAt: string;
-  uploadedBy: string;
-}
-
-interface DisputeDetail {
-  id: string;
-  tradeId: string;
-  reason: string;
-  status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED';
-  buyerAddress: string;
-  sellerAddress: string;
-  amountUsdc: string;
-  buyerLossBps: number;
-  sellerLossBps: number;
-  evidence: EvidenceItem[];
-  createdAt: string;
-  slaDeadlineAt?: string;
-}
 
 interface SplitPreview {
   buyerReceives: string;
   sellerReceives: string;
 }
 
+const RESOLUTION_OPTIONS: { value: Resolution; label: string }[] = [
+  { value: 'FAVOR_BUYER', label: 'Full buyer refund' },
+  { value: 'FAVOR_SELLER', label: 'Full seller release' },
+  { value: 'SPLIT', label: 'Partial' },
+];
+
 function computeSplit(
   amountUsdc: string,
   resolution: Resolution,
-  buyerBps: number,
-  sellerBps: number
+  buyerPercent: number
 ): SplitPreview {
   const total = parseFloat(amountUsdc);
   if (resolution === 'FAVOR_BUYER') return { buyerReceives: total.toFixed(2), sellerReceives: '0.00' };
   if (resolution === 'FAVOR_SELLER') return { buyerReceives: '0.00', sellerReceives: total.toFixed(2) };
-  // SPLIT: apply loss bps
-  const buyerGets = total * (1 - buyerBps / 10000);
-  const sellerGets = total * (1 - sellerBps / 10000);
+  // SPLIT: buyer receives the specified percentage, seller receives the rest
+  const buyerGets = total * (buyerPercent / 100);
+  const sellerGets = total - buyerGets;
   return { buyerReceives: buyerGets.toFixed(2), sellerReceives: sellerGets.toFixed(2) };
 }
 
@@ -67,33 +52,60 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
   const { disputeId } = route.params;
   const insets = useSafeAreaInsets();
   const { token } = useAuthStore();
+  const { authenticate } = useBiometrics();
 
   const [dispute, setDispute] = useState<DisputeDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [resolution, setResolution] = useState<Resolution>('SPLIT');
+  const [buyerPercent, setBuyerPercent] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const authHeader = token ? { Authorization: `Bearer ${token}` } : {};
-
   useEffect(() => {
-    apiClient
-      .get(`/mediator/disputes/${disputeId}`, { headers: authHeader })
-      .then((r) => setDispute(r.data))
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load dispute'))
-      .finally(() => setLoading(false));
-  }, [disputeId]);
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getDisputeDetail(disputeId, token)
+      .then((d) => {
+        if (!cancelled) setDispute(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to load dispute');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [disputeId, token]);
 
-  const handleSubmit = async () => {
+  const parsedPercent = parseFloat(buyerPercent);
+  const percentValid =
+    resolution !== 'SPLIT' ||
+    (buyerPercent.trim() !== '' &&
+      !Number.isNaN(parsedPercent) &&
+      parsedPercent >= 0 &&
+      parsedPercent <= 100);
+
+  const handleSubmit = () => {
     if (!dispute) return;
     if (!notes.trim()) {
       Alert.alert('Notes required', 'Please add resolution notes before submitting.');
       return;
     }
+    if (!percentValid) {
+      Alert.alert('Invalid percentage', 'Enter a buyer percentage between 0 and 100.');
+      return;
+    }
+    const summary =
+      resolution === 'SPLIT'
+        ? `Partial: buyer receives ${parsedPercent}%, seller receives ${100 - parsedPercent}%.`
+        : `${RESOLUTION_OPTIONS.find((o) => o.value === resolution)?.label ?? resolution}.`;
     Alert.alert(
       'Confirm Resolution',
-      `Submit "${resolution.replace('_', ' ')}" resolution for this dispute?`,
+      `${summary}\n\nSubmit this resolution for dispute ${dispute.id}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -102,10 +114,18 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
           onPress: async () => {
             setSubmitting(true);
             try {
-              await apiClient.post(
-                `/mediator/disputes/${disputeId}/resolve`,
-                { resolution, notes: notes.trim() },
-                { headers: authHeader }
+              // A cancelled or failed biometric prompt must never settle a
+              // dispute. The result is never cached; every approval re-prompts.
+              const authenticated = await authenticate('Approve settlement');
+              if (!authenticated) return;
+              await resolveDispute(
+                disputeId,
+                {
+                  resolution,
+                  notes: notes.trim(),
+                  ...(resolution === 'SPLIT' ? { buyerPercent: parsedPercent } : {}),
+                },
+                token
               );
               Alert.alert('Resolved', 'The dispute has been resolved.', [
                 { text: 'OK', onPress: () => navigation.goBack() },
@@ -122,8 +142,10 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
   };
 
   const split = dispute
-    ? computeSplit(dispute.amountUsdc, resolution, dispute.buyerLossBps, dispute.sellerLossBps)
+    ? computeSplit(dispute.amountUsdc, resolution, Number.isNaN(parsedPercent) ? 0 : parsedPercent)
     : null;
+
+  const videoEvidence = dispute?.evidence.find((ev) => ev.mediaType === 'video') ?? null;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -144,10 +166,17 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
 
       {dispute && (
         <ScrollView contentContainerStyle={styles.content}>
-          {/* Dispute overview */}
+          {/* Trade summary */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Dispute Details</Text>
-            <Text style={styles.reason}>{dispute.reason}</Text>
+            <Text style={styles.sectionTitle}>Trade Summary</Text>
+            <View style={styles.row}>
+              <Text style={styles.label}>Trade ID</Text>
+              <Text style={styles.mono}>{dispute.tradeId}</Text>
+            </View>
+            <View style={styles.row}>
+              <Text style={styles.label}>Amount</Text>
+              <Text style={styles.value}>${dispute.amountUsdc} USDC</Text>
+            </View>
             <View style={styles.row}>
               <Text style={styles.label}>Buyer</Text>
               <Text style={styles.mono}>{dispute.buyerAddress.slice(0, 16)}…</Text>
@@ -157,9 +186,38 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
               <Text style={styles.mono}>{dispute.sellerAddress.slice(0, 16)}…</Text>
             </View>
             <View style={styles.row}>
-              <Text style={styles.label}>Amount</Text>
-              <Text style={styles.value}>${dispute.amountUsdc} USDC</Text>
+              <Text style={styles.label}>Reason</Text>
+              <Text style={styles.value}>{dispute.reason}</Text>
             </View>
+          </View>
+
+          {/* Party statements */}
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Buyer Statement</Text>
+            <Text style={styles.statement}>
+              {dispute.buyerStatement?.trim() || 'No buyer statement provided.'}
+            </Text>
+          </View>
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Seller Statement</Text>
+            <Text style={styles.statement}>
+              {dispute.sellerStatement?.trim() || 'No seller statement provided.'}
+            </Text>
+          </View>
+
+          {/* Proof of Delivery video */}
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Proof of Delivery Video</Text>
+            {videoEvidence ? (
+              <View style={styles.videoContainer}>
+                <Text style={styles.videoPlaceholder}>🎬 {videoEvidence.fileName}</Text>
+                <Text style={styles.evidenceHash}>
+                  SHA-256: {videoEvidence.fileHash.slice(0, 16)}…
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.emptyEvidence}>No PoD video uploaded.</Text>
+            )}
           </View>
 
           {/* Evidence manifest */}
@@ -185,20 +243,33 @@ export default function MediatorDisputeReviewScreen({ route, navigation }: Props
           {/* Resolution picker */}
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Resolution</Text>
-            {(['FAVOR_BUYER', 'FAVOR_SELLER', 'SPLIT'] as Resolution[]).map((r) => (
+            {RESOLUTION_OPTIONS.map((opt) => (
               <TouchableOpacity
-                key={r}
-                style={[styles.resOption, resolution === r && styles.resOptionActive]}
-                onPress={() => setResolution(r)}
+                key={opt.value}
+                style={[styles.resOption, resolution === opt.value && styles.resOptionActive]}
+                onPress={() => setResolution(opt.value)}
               >
                 <View style={styles.radio}>
-                  {resolution === r && <View style={styles.radioFill} />}
+                  {resolution === opt.value && <View style={styles.radioFill} />}
                 </View>
-                <Text style={[styles.resLabel, resolution === r && styles.resLabelActive]}>
-                  {r.replace('_', ' ')}
+                <Text style={[styles.resLabel, resolution === opt.value && styles.resLabelActive]}>
+                  {opt.label}
                 </Text>
               </TouchableOpacity>
             ))}
+            {resolution === 'SPLIT' && (
+              <View style={styles.percentRow}>
+                <Text style={styles.label}>Buyer receives (%)</Text>
+                <TextInput
+                  style={[styles.percentInput, !percentValid && styles.percentInputError]}
+                  keyboardType="numeric"
+                  placeholder="0-100"
+                  placeholderTextColor="#bbb"
+                  value={buyerPercent}
+                  onChangeText={setBuyerPercent}
+                />
+              </View>
+            )}
           </View>
 
           {/* Split preview */}
@@ -277,6 +348,28 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a1a' },
   reason: { fontSize: 14, color: '#333', lineHeight: 20 },
+  statement: { fontSize: 14, color: '#333', lineHeight: 20 },
+  videoContainer: {
+    backgroundColor: '#111',
+    borderRadius: 8,
+    padding: 16,
+    alignItems: 'center',
+    gap: 6,
+  },
+  videoPlaceholder: { color: '#fff', fontSize: 14, fontWeight: '500' },
+  percentRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  percentInput: {
+    borderWidth: 1,
+    borderColor: '#e0e8e0',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 14,
+    color: '#333',
+    width: 100,
+    textAlign: 'right',
+  },
+  percentInputError: { borderColor: '#DC2626' },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   label: { fontSize: 13, color: '#888' },
   mono: { fontSize: 13, color: '#333', fontFamily: 'monospace' },
