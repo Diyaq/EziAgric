@@ -36,7 +36,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-local-authentication": "~58.0.3",
     "expo-localization": "~57.0.2",
-    "i18next": "^23.11.5",
+    "i18next": "^27.2.15",
     "react-i18next": "^14.1.2",
     "expo-device": "^57.0.2",
     "expo-notifications": "^57.0.22",
