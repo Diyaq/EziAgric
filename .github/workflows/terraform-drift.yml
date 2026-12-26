@@ -1,3 +1,5 @@
+# Runner pinned to ubuntu-24.04 (not ubuntu-latest) so runner upgrades are explicit.
+# Revisit when GitHub deprecates ubuntu-24.04 or a newer LTS is needed; bump all workflows together.
 name: Terraform Drift Detection
 
 # Issue #267
@@ -40,7 +42,7 @@ jobs:
   drift:
     name: drift (${{ matrix.environment }})
     if: github.event_name == 'schedule' || inputs.mode == 'drift'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -52,15 +54,15 @@ jobs:
       TF_VAR_db_master_password: ${{ secrets.TF_VAR_DB_MASTER_PASSWORD }}
       TF_VAR_redis_auth_token: ${{ secrets.TF_VAR_REDIS_AUTH_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: hashicorp/setup-terraform@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
       - name: Assume plan role (read-only)
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
         with:
           role-to-assume: ${{ env.PLAN_ROLE_ARN }}
           role-session-name: tf-drift-${{ matrix.environment }}-${{ github.run_id }}
@@ -89,7 +91,7 @@ jobs:
 
       - name: Upload drift report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: terraform-drift-${{ matrix.environment }}-${{ github.run_number }}
           path: drift.txt
@@ -118,7 +120,7 @@ jobs:
   lock-test:
     name: state lock test (${{ inputs.environment }})
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'lock-test'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: terraform-${{ inputs.environment }}
     concurrency:
       group: terraform-apply-${{ inputs.environment }}
@@ -128,15 +130,15 @@ jobs:
       TF_VAR_db_master_password: ${{ secrets.TF_VAR_DB_MASTER_PASSWORD }}
       TF_VAR_redis_auth_token: ${{ secrets.TF_VAR_REDIS_AUTH_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: hashicorp/setup-terraform@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
       - name: Assume apply role
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
         with:
           role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
           role-session-name: tf-lock-test-${{ inputs.environment }}-${{ github.run_id }}
