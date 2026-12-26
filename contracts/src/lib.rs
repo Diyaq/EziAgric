@@ -1,4 +1,4 @@
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Vec};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -24,6 +24,7 @@ pub struct Trade {
 pub enum DataKey {
     Trade(u64),
     NextTradeId,
+    Mediators,
 }
 
 #[contract]
@@ -72,6 +73,13 @@ impl EscrowContract {
             .get(&DataKey::Trade(trade_id))
             .ok_or(Error::TradeNotFound)
     }
+
+    pub fn get_mediator_list(env: Env) -> Vec<Address> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Mediators)
+            .unwrap_or_else(|| Vec::new(&env))
+    }
 }
 
 #[cfg(test)]
@@ -108,5 +116,29 @@ mod test {
         assert_eq!(trade.buyer, buyer);
         assert_eq!(trade.seller, seller);
         assert_eq!(trade.amount, 100);
+    }
+
+    #[test]
+    fn get_mediator_list_reflects_adds_and_removes() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, EscrowContract);
+        let client = EscrowContractClient::new(&env, &contract_id);
+
+        let mediator_a = Address::generate(&env);
+        let mediator_b = Address::generate(&env);
+
+        client.add_mediator(&mediator_a);
+        client.add_mediator(&mediator_b);
+
+        let list = client.get_mediator_list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.get(0).unwrap(), mediator_a);
+        assert_eq!(list.get(1).unwrap(), mediator_b);
+
+        client.remove_mediator(&mediator_a);
+
+        let list = client.get_mediator_list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list.get(0).unwrap(), mediator_b);
     }
 }

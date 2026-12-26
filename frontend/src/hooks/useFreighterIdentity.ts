@@ -7,6 +7,11 @@ import {
   isConnected,
   requestAccess,
 } from "@stellar/freighter-api";
+import {
+  markWalletConnected,
+  needsWalletGuide,
+  requestWalletGuide,
+} from "@/lib/wallet/connect-guide";
 
 interface FreighterIdentityState {
   address: string | null;
@@ -143,12 +148,15 @@ async function refreshIdentityStore(): Promise<void> {
 }
 
 async function connectWalletStore(): Promise<void> {
+  if (needsWalletGuide() && !(await requestWalletGuide())) return;
+
   const operationId = beginOperation();
   updateStore((state) => ({ ...state, isLoading: true }));
 
   try {
     const requestResult = await requestAccess();
     if (requestResult.error === undefined) {
+      markWalletConnected();
       if (!isLatestOperation(operationId)) {
         return;
       }

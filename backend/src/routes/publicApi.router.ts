@@ -18,6 +18,8 @@ import { createNotificationPreferencesRouter } from "./notifications.preferences
 import { createNotificationsRouter } from "./notifications.inapp.routes";
 import { disputeRoutes } from "./dispute.routes";
 import { disputeCategoryRoutes } from "./disputeCategory.routes";
+import { createCommoditiesRouter } from "./commodities";
+import { createListingsRouter } from "./listings";
 import userRoutes from "./user.routes";
 import reputationRoutes from "./reputation.routes";
 import { stellarFeesRoutes } from "./stellar.fees";
@@ -94,6 +96,10 @@ export function createPublicApiRouter(): Router {
 
   // Dispute categories: CRUD /dispute-categories
   router.use("/dispute-categories", disputeCategoryRoutes);
+
+  // Marketplace: GET /commodities/categories, GET/POST /listings
+  router.use("/commodities", createCommoditiesRouter());
+  router.use("/listings", createListingsRouter());
 
   // Stellar network endpoints
   router.use("/stellar/fees", stellarFeesRoutes);

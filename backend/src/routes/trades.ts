@@ -7,8 +7,72 @@ import { createTradeSchema, updateTradeSchema } from '../schemas/tradeSchemas';
 import { logger } from '../utils/logger';
 import { buildPriceWarning } from '../services/priceFeedService';
 import { complianceService } from '../services/complianceService';
+import { userService } from '../services/userService';
 
 const router = Router();
+
+interface UserProfile {
+  id: string;
+  displayName: string;
+  trustScore: number;
+  cooperativeName?: string;
+}
+
+async function buildUserProfile(userId: string): Promise<UserProfile | null> {
+  const user = await userService.getUserById(userId);
+  if (!user) {
+    return null;
+  }
+
+  const profile: UserProfile = {
+    id: user.id,
+    displayName: user.displayName ?? user.name ?? '',
+    trustScore: user.trustScore ?? 0,
+  };
+
+  if (user.cooperativeName) {
+    profile.cooperativeName = user.cooperativeName;
+  }
+
+  return profile;
+}
+
+/**
+ * GET /trades/:id/participants
+ * Returns buyer and seller profile summaries for a trade.
+ */
+router.get('/:id/participants', authenticate, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const trade = await tradeService.getTradeById(id);
+
+    if (!trade) {
+      return res.status(404).json({ error: 'Trade not found' });
+    }
+
+    const userId = req.user!.id;
+    const isAdmin = req.user!.role === 'admin';
+    const isParticipant = trade.buyerId === userId || trade.sellerId === userId;
+
+    if (!isAdmin && !isParticipant) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const [buyer, seller] = await Promise.all([
+      buildUserProfile(trade.buyerId),
+      buildUserProfile(trade.sellerId),
+    ]);
+
+    if (!buyer || !seller) {
+      return res.status(404).json({ error: 'Participant not found' });
+    }
+
+    return res.json({ buyer, seller });
+  } catch (error) {
+    logger.error('Failed to fetch trade participants', { error, tradeId: req.params.id });
+    return res.status(500).json({ error: 'Failed to fetch trade participants' });
+  }
+});
 
 const flagTradeSchema = z.object({
   reason: z.enum(['fraud', 'price_manipulation', 'fake_listing', 'other']),

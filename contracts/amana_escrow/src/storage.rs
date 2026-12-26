@@ -192,6 +192,10 @@ pub enum DataKey {
     /// Admin-configured maximum trade amount. Absent means use MAX_TRADE_VALUE.
     /// Stored in **Instance** storage; TTL extended via `bump_instance_ttl`.
     MaxTradeAmount,
+    /// `Vec<SellerShare>` of a trade opened with `create_multi_seller_trade`
+    /// (#1044). Absent for single-seller trades, whose only payee is
+    /// `Trade::seller`. Stored in **Persistent** storage.
+    TradeSellers(u64),
 }
 
 // ---------------------------------------------------------------------------
