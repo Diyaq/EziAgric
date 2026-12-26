@@ -1,13 +1,18 @@
 import { Prisma, PrismaClient, TradeStatus } from "@prisma/client";
 import { Response, Router } from "express";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { Parser } from "json2csv";
 import { prisma as defaultPrisma } from "../lib/db";
 import { authMiddleware } from "../middleware/auth.middleware";
+import { appLogger } from "../middleware/logger";
 import { validateRequest } from "../middleware/validateRequest";
 import { AuthRequest } from "../services/auth.service";
 import { createWalletRateLimiter } from "../lib/rateLimit";
 import { RATE_LIMIT_CONFIG } from "../config/rateLimit";
+import { PLATFORM_FEE_BPS, computeReleaseFee } from "../lib/feeComputation";
+import { formatStroopsToDecimal, parseDecimalToStroops } from "../lib/money";
 
 const tradeExportLimiter = createWalletRateLimiter(RATE_LIMIT_CONFIG.tradeExport);
 
@@ -39,6 +44,19 @@ const cooperativeExportQuerySchema = z.object({
   { message: "dateFrom must be before or equal to dateTo", path: ["dateFrom"] },
 );
 
+const exportDateSchema = z.union([z.string().date(), z.string().datetime()], {
+  message: "must be a YYYY-MM-DD date or an ISO 8601 datetime",
+});
+
+const completedExportQuerySchema = z.object({
+  from: exportDateSchema.optional(),
+  to: exportDateSchema.optional(),
+}).refine(
+  (value: { from?: string; to?: string }) =>
+    !value.from || !value.to || new Date(value.from) <= endOfRange(value.to),
+  { message: "from must be before or equal to to", path: ["from"] },
+);
+
 const csvFields = [
   "tradeId",
   "buyerAddress",
@@ -67,7 +85,22 @@ const cooperativeCsvFields = [
   "updatedAt",
 ];
 
+const completedCsvFields = [
+  "trade_id",
+  "commodity",
+  "quantity",
+  "price_cngn",
+  "counterparty",
+  "settled_at",
+  "platform_fee",
+];
+
 const COOPERATIVE_EXPORT_BATCH_SIZE = 500;
+const COMPLETED_EXPORT_BATCH_SIZE = 500;
+
+type CompletedTrade = Prisma.TradeGetPayload<{
+  include: { dispute: { select: { id: true } } };
+}>;
 
 function caller(req: AuthRequest, res: Response): string | null {
   const walletAddress = req.user?.walletAddress?.trim();
@@ -120,6 +153,65 @@ function buildCooperativeWhere(
   }
 
   return where;
+}
+
+/** A date-only upper bound covers that whole UTC day. */
+function endOfRange(to: string): Date {
+  return new Date(to.includes("T") ? to : `${to}T23:59:59.999Z`);
+}
+
+function buildCompletedWhere(
+  walletAddress: string,
+  query: z.infer<typeof completedExportQuerySchema>,
+): Prisma.TradeWhereInput {
+  const where: Prisma.TradeWhereInput = {
+    status: TradeStatus.COMPLETED,
+    OR: [{ buyerAddress: walletAddress }, { sellerAddress: walletAddress }],
+  };
+
+  if (query.from || query.to) {
+    const range = {
+      ...(query.from ? { gte: new Date(query.from) } : {}),
+      ...(query.to ? { lte: endOfRange(query.to) } : {}),
+    };
+    // Same fallback as `settled_at`: rows without completedAt use updatedAt.
+    where.AND = [{ OR: [{ completedAt: range }, { completedAt: null, updatedAt: range }] }];
+  }
+
+  return where;
+}
+
+/** Stop spreadsheets from evaluating user-entered text as a formula. */
+function escapeCsvFormula(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
+/**
+ * Platform fee for a released trade. Blank for disputed trades: their fee
+ * depends on the mediator's ruling, which is not stored off-chain.
+ */
+function platformFee(trade: CompletedTrade): string {
+  if (trade.dispute) return "";
+  try {
+    const { fee } = computeReleaseFee(parseDecimalToStroops(trade.amountUsdc), PLATFORM_FEE_BPS);
+    return formatStroopsToDecimal(BigInt(fee));
+  } catch {
+    // A malformed legacy amount must not abort the whole export.
+    return "";
+  }
+}
+
+function serializeCompletedTrade(trade: CompletedTrade, walletAddress: string) {
+  const quantity = [trade.quantity, trade.unit].filter(Boolean).join(" ");
+  return {
+    trade_id: trade.tradeId,
+    commodity: escapeCsvFormula(trade.commodity ?? ""),
+    quantity: escapeCsvFormula(quantity),
+    price_cngn: trade.amountUsdc,
+    counterparty: trade.buyerAddress === walletAddress ? trade.sellerAddress : trade.buyerAddress,
+    settled_at: (trade.completedAt ?? trade.updatedAt).toISOString(),
+    platform_fee: platformFee(trade),
+  };
 }
 
 function serializeTrade(trade: Record<string, unknown>) {
@@ -255,6 +347,57 @@ export function createTradeExportRouter(prisma: PrismaClient = defaultPrisma) {
           },
         });
       } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/export.csv",
+    authMiddleware,
+    tradeExportLimiter,
+    validateRequest({ query: completedExportQuerySchema }),
+    async (req: AuthRequest, res: Response, next) => {
+      try {
+        const walletAddress = caller(req, res);
+        if (!walletAddress) return;
+
+        const query = req.query as unknown as z.infer<typeof completedExportQuerySchema>;
+        const where = buildCompletedWhere(walletAddress, query);
+
+        const fetchBatch = (cursor?: number): Promise<CompletedTrade[]> =>
+          prisma.trade.findMany({
+            where,
+            include: { dispute: { select: { id: true } } },
+            orderBy: { id: "desc" },
+            take: COMPLETED_EXPORT_BATCH_SIZE,
+            ...(cursor !== undefined ? { skip: 1, cursor: { id: cursor } } : {}),
+          });
+
+        // Query before sending headers so a database failure is still a JSON error.
+        const firstBatch = await fetchBatch();
+        const parser = new Parser({ fields: completedCsvFields, header: false });
+
+        async function* csvChunks() {
+          yield `\ufeff${completedCsvFields.map((field) => `"${field}"`).join(",")}\n`;
+          let batch = firstBatch;
+          while (batch.length > 0) {
+            yield `${parser.parse(batch.map((trade) => serializeCompletedTrade(trade, walletAddress!)))}\n`;
+            if (batch.length < COMPLETED_EXPORT_BATCH_SIZE) break;
+            batch = await fetchBatch(batch[batch.length - 1].id);
+          }
+        }
+
+        const today = new Date().toISOString().slice(0, 10);
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="trades-${today}.csv"`);
+        await pipeline(Readable.from(csvChunks()), res);
+      } catch (error) {
+        if (res.headersSent || res.destroyed) {
+          // Mid-stream failure or client disconnect: pipeline already closed the response.
+          appLogger.error({ error }, "Trade CSV export aborted");
+          return;
+        }
         next(error);
       }
     },

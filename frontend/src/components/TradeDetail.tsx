@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import CountdownTimer from './CountdownTimer';
+import TradeTimeline from './TradeTimeline';
 
 interface TradeDetailProps {
   tradeId: string;
@@ -67,6 +68,8 @@ export default function TradeDetail({ tradeId }: TradeDetailProps) {
   return (
     <div className="p-6 space-y-4">
       <h1 className="text-2xl font-semibold">Trade {trade.id}</h1>
+
+      <TradeTimeline status={trade.status} />
 
       <dl className="grid grid-cols-2 gap-2 text-sm">
         <dt className="text-gray-500">Seller</dt>

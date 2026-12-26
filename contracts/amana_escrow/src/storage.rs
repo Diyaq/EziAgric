@@ -205,6 +205,10 @@ pub enum DataKey {
     /// are carried over on the trade's next submission.
     /// Stored in **Persistent** storage.
     EvidenceListV2(u64),
+    /// `Vec<SellerShare>` of a trade opened with `create_multi_seller_trade`
+    /// (#1044). Absent for single-seller trades, whose only payee is
+    /// `Trade::seller`. Stored in **Persistent** storage.
+    TradeSellers(u64),
 }
 
 // ---------------------------------------------------------------------------

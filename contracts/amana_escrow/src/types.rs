@@ -70,6 +70,17 @@ pub enum TradeData {
 /// Type alias kept for backward compatibility with callers that use `Trade`.
 pub type Trade = TradeV0;
 
+/// One seller's cut of a multi-seller trade, in basis points (#1044).
+///
+/// The shares of a trade always sum to 10_000. Stored in seller order under
+/// `DataKey::TradeSellers`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SellerShare {
+    pub seller: Address,
+    pub share_bps: u32,
+}
+
 /// Admin-configurable caps on deadline extensions (#194).
 ///
 /// Both limits apply together — an extension must satisfy the count cap *and*

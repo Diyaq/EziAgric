@@ -653,12 +653,10 @@ impl EscrowContract {
             "resolve_dispute: cNGN conservation invariant violated"
         );
 
-        // 5. Execute three atomic transfers
+        // 5. Pay the seller(s), accrue the fee and refund the buyer atomically
         let token_client = token::Client::new(&env, &trade.token);
 
-        if seller_net > 0 {
-            token_client.transfer(&env.current_contract_address(), &trade.seller, &seller_net);
-        }
+        Self::pay_sellers(&env, &trade, seller_net);
         if fee > 0 {
             let accrued_fees: i128 = env
                 .storage()

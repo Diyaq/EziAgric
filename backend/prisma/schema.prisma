@@ -129,6 +129,10 @@ model Trade {
   amountUsdc    String      @default("0") @db.VarChar(100)
   buyerLossBps  Int         @default(5000)
   sellerLossBps Int         @default(5000)
+  /// What is being traded. Off-chain only; null for trades that predate these columns.
+  commodity     String?     @db.VarChar(100)
+  quantity      String?     @db.VarChar(50)
+  unit          String?     @db.VarChar(50)
   /// Monotonic optimistic concurrency counter for status transitions.
   version       Int         @default(0)
   status        TradeStatus @default(CREATED)
@@ -155,6 +159,7 @@ model Trade {
   watchlistEntries UserWatchlist[]
   releaseMilestones EscrowReleaseMilestone[]
   flags           TradeFlag[]
+  sellers         TradeSeller[]
 
   @@index([tradeId])
   @@index([buyerAddress])
@@ -162,6 +167,24 @@ model Trade {
   @@index([status])
   @@index([buyerAddress, status, createdAt])
   @@index([sellerAddress, status, createdAt])
+}
+
+/// TradeSeller is one payee of a multi-seller trade. Single-seller trades have
+/// no rows here; their only payee is Trade.sellerAddress. The seller at
+/// position 0 is the lead seller and matches Trade.sellerAddress.
+model TradeSeller {
+  id       Int    @id @default(autoincrement())
+  tradeId  String @db.VarChar(255)
+  /// Lowercased wallet address, like every other stored address.
+  address  String @db.VarChar(255)
+  /// Share of the seller proceeds in basis points; a trade's shares sum to 10000.
+  shareBps Int
+  position Int
+
+  trade Trade @relation(fields: [tradeId], references: [tradeId], onDelete: Cascade)
+
+  @@unique([tradeId, address])
+  @@index([address])
 }
 
 /// TradeFlag records a user's report of a suspicious trade for admin moderation.
@@ -233,6 +256,54 @@ model DisputeCategory {
 
   @@index([name])
   @@index([isActive])
+}
+
+enum ListingStatus {
+  ACTIVE
+  SOLD
+  EXPIRED
+  REMOVED
+}
+
+/// CommodityCategory is the curated marketplace taxonomy (Grains > Maize).
+/// Rows are seeded by migration; top-level categories have no parent.
+model CommodityCategory {
+  id        Int                 @id @default(autoincrement())
+  name      String              @db.VarChar(100)
+  slug      String              @unique @db.VarChar(100)
+  parentId  Int?
+  createdAt DateTime            @default(now())
+
+  parent    CommodityCategory?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  CommodityCategory[] @relation("CategoryTree")
+  listings  Listing[]
+
+  @@index([parentId])
+}
+
+/// Listing is a seller's marketplace offer.
+/// - sellerAddress: Wallet address of the seller (stored as lowercase)
+/// - photos: Public gateway URLs of the uploaded photos
+model Listing {
+  id            String        @id @default(uuid())
+  sellerAddress String        @db.VarChar(255)
+  commodity     String        @db.VarChar(100)
+  categoryId    Int?
+  region        String        @db.VarChar(100)
+  quantity      Decimal       @db.Decimal(20, 4)
+  unit          String        @db.VarChar(50)
+  pricePerUnit  Decimal       @db.Decimal(20, 4)
+  description   String?       @db.Text
+  photos        String[]
+  status        ListingStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  category CommodityCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([categoryId])
+  @@index([sellerAddress])
+  @@index([status, createdAt])
 }
 
 /// Dispute model representing a dispute on a trade

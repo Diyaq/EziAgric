@@ -9,6 +9,7 @@ import WalletConnectScreen from '../screens/WalletConnectScreen';
 import TradeListScreen from '../screens/TradeListScreen';
 import TradeDetailScreen from '../screens/TradeDetailScreen';
 import DisputeDetailScreen from '../screens/DisputeDetailScreen';
+import DisputeHistoryScreen from '../screens/DisputeHistoryScreen';
 import CreateTradeScreen from '../screens/CreateTradeScreen';
 import MarketplaceScreen from '../screens/MarketplaceScreen';
 import ListingDetailScreen from '../screens/ListingDetailScreen';
@@ -120,6 +121,7 @@ export function AppNavigator({ isAuthenticated }: AppNavigatorProps) {
         <Stack.Screen name="TradeList" component={TradeListScreen} />
         <Stack.Screen name="TradeDetail" component={TradeDetailScreen} />
         <Stack.Screen name="DisputeDetail" component={DisputeDetailScreen} />
+        <Stack.Screen name="DisputeHistory" component={DisputeHistoryScreen} />
         <Stack.Screen name="CreateTrade" component={CreateTradeScreen} />
         <Stack.Screen name="Marketplace" component={MarketplaceScreen} />
         <Stack.Screen name="ListingDetail" component={ListingDetailScreen} />

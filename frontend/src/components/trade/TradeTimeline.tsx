@@ -43,6 +43,179 @@ const EVENT_STATUS_STYLES: Record<string, string> = {
   pending: "bg-elevated text-text-muted border border-border-default",
 };
 
+export type TradeLifecycleState =
+  | "created"
+  | "funded"
+  | "evidence"
+  | "disputed"
+  | "resolved"
+  | "completed"
+  | "cancelled";
+
+type StepStatus = "completed" | "current" | "pending" | "disputed";
+
+interface LifecycleStep {
+  key: string;
+  labelKey: string;
+  status: StepStatus;
+  branch?: boolean;
+}
+
+const LIFECYCLE_ORDER: TradeLifecycleState[] = [
+  "created",
+  "funded",
+  "evidence",
+  "resolved",
+];
+
+function mapStateToSteps(state: TradeLifecycleState): LifecycleStep[] {
+  const isDisputed = state === "disputed";
+  const isResolved = state === "resolved" || state === "completed";
+  const isCancelled = state === "cancelled";
+
+  const currentIndex = isDisputed
+    ? 2
+    : isResolved
+      ? 3
+      : LIFECYCLE_ORDER.indexOf(state);
+
+  const steps: LifecycleStep[] = LIFECYCLE_ORDER.map((key, index) => {
+    let status: StepStatus;
+    if (isCancelled) {
+      status = index === 0 ? "completed" : "pending";
+    } else if (index < currentIndex) {
+      status = "completed";
+    } else if (index === currentIndex) {
+      status = isDisputed && key === "evidence" ? "completed" : "current";
+    } else {
+      status = "pending";
+    }
+    return {
+      key,
+      labelKey: `tradeDetail.steps.${key}`,
+      status,
+    };
+  });
+
+  if (isDisputed) {
+    const resolvedIndex = steps.findIndex((s) => s.key === "resolved");
+    steps.splice(resolvedIndex, 0, {
+      key: "disputed",
+      labelKey: "tradeDetail.steps.disputed",
+      status: "disputed",
+      branch: true,
+    });
+  }
+
+  return steps;
+}
+
+const STEP_NODE_STYLES: Record<StepStatus, string> = {
+  completed: "bg-emerald text-text-inverse border-emerald",
+  current: "bg-status-warning text-text-inverse border-status-warning ring-4 ring-status-warning/20",
+  pending: "bg-elevated text-text-muted border-border-default",
+  disputed: "bg-status-error text-text-inverse border-status-error ring-4 ring-status-error/20",
+};
+
+const STEP_LABEL_STYLES: Record<StepStatus, string> = {
+  completed: "text-text-primary",
+  current: "text-text-primary font-semibold",
+  pending: "text-text-muted",
+  disputed: "text-status-error font-semibold",
+};
+
+function StepCheckIcon() {
+  return (
+    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3.5 8.5l3 3 6-7" />
+    </svg>
+  );
+}
+
+function StepDisputeIcon() {
+  return (
+    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M8 4v5M8 11.5v.5" />
+      <circle cx="8" cy="8" r="7" />
+    </svg>
+  );
+}
+
+interface TradeStepIndicatorProps {
+  state: TradeLifecycleState;
+}
+
+export function TradeStepIndicator({ state }: TradeStepIndicatorProps) {
+  const { t } = useTranslation();
+  const steps = mapStateToSteps(state);
+
+  return (
+    <div
+      className="bg-card rounded-xl border border-border-default p-6 shadow-card"
+      data-testid="trade-step-indicator"
+    >
+      <div className="flex items-center gap-2 mb-5">
+        <svg className="w-4 h-4 text-gold" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path d="M2 4l6-2 6 2v7l-6 2-6-2V4z" />
+          <path d="M8 2v12M2 4l6 2 6-2" />
+        </svg>
+        <h2 className="text-sm font-semibold text-text-secondary tracking-wide uppercase">
+          {t("tradeDetail.lifecycleTitle")}
+        </h2>
+      </div>
+
+      {/* Vertical on mobile, horizontal on desktop */}
+      <ol className="flex flex-col gap-4 md:flex-row md:items-start md:gap-0">
+        {steps.map((step, index) => {
+          const isLast = index === steps.length - 1;
+          return (
+            <li
+              key={step.key}
+              className="relative flex items-start gap-3 md:flex-1 md:flex-col md:items-center md:gap-2 md:text-center"
+              data-testid={`step-${step.key}`}
+              data-status={step.status}
+              aria-current={step.status === "current" ? "step" : undefined}
+            >
+              {/* Connector */}
+              {!isLast && (
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-4 top-8 w-px h-[calc(100%-1rem)] md:left-1/2 md:top-4 md:h-px md:w-full md:-translate-y-1/2 ${
+                    step.status === "completed" ? "bg-emerald" : "bg-border-default"
+                  }`}
+                />
+              )}
+
+              <span
+                className={`relative z-10 w-8 h-8 rounded-full border flex items-center justify-center flex-shrink-0 ${
+                  STEP_NODE_STYLES[step.status]
+                }`}
+              >
+                {step.status === "completed" ? (
+                  <StepCheckIcon />
+                ) : step.status === "disputed" ? (
+                  <StepDisputeIcon />
+                ) : (
+                  <span className="text-xs font-semibold">{index + 1}</span>
+                )}
+              </span>
+
+              <span className={`text-xs md:text-sm ${STEP_LABEL_STYLES[step.status]}`}>
+                {t(step.labelKey)}
+                {step.branch && (
+                  <span className="ml-1 text-[10px] uppercase tracking-wide text-status-error">
+                    ({t("tradeDetail.branch")})
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 export function TradeTimeline({ events }: TradeTimelineProps) {
   const { t } = useTranslation();
   return (

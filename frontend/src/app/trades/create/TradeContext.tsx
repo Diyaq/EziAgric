@@ -1,6 +1,8 @@
 "use client";
 import { createContext, useContext, useState, useEffect } from "react";
 
+export type CoSeller = { address: string; sharePercent: string };
+
 export type TradeData = {
   // Step 1
   commodity: string;
@@ -9,6 +11,10 @@ export type TradeData = {
   pricePerUnit: string;
   currency: string;
   sellerAddress: string;
+  /** Lead seller's share in percent. Only used when there are co-sellers. */
+  sellerShare?: string;
+  /** Sellers besides `sellerAddress` who share the proceeds. */
+  coSellers?: CoSeller[];
   // Step 2
   buyerRatio: number;
   sellerRatio: number;

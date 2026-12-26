@@ -14,7 +14,8 @@
 
 ## Architecture
 
-- [Architecture overview](architecture/README.md)
+- [Architecture overview](architecture.md): packages, responsibilities, trade data flow, technology choices
+- [Architecture diagrams](architecture/README.md)
 - [System context](architecture/system-context.md)
 - [Containers](architecture/containers.md)
 - [Contract modules](architecture/contract-modules.md)
@@ -27,6 +28,10 @@
 - [Contract error codes](contract-error-codes.md)
 - [Event schema](event-schema.md)
 - [ABI snapshots](../contracts/snapshots/README.md)
+
+## Runbooks
+
+- [Escrow contract incident response](runbooks/contract-incident-response.md)
 
 ## Process
 
