@@ -60,8 +60,8 @@ importers:
         specifier: ^57.0.22
         version: 57.0.23(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3)
       expo-secure-store:
-        specifier: ^13.0.2
-        version: 13.0.2(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3))
+        specifier: ^58.0.4
+        version: 58.0.4(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3))
       expo-sqlite:
         specifier: 57.0.3
         version: 57.0.3(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)
@@ -2420,8 +2420,8 @@ packages:
       react: '*'
       react-native: '*'
 
-  expo-secure-store@13.0.2:
-    resolution: {integrity: sha512-3QYgoneo8p8yeeBPBiAfokNNc2xq6+n8+Ob4fAlErEcf4H7Y72LH+K/dx0nQyWau2ZKZUXBxyyfuHFyVKrEVLg==}
+  expo-secure-store@58.0.4:
+    resolution: {integrity: sha512-NOsccElIP6A/uVli0qLKgM4LJfvJgrz7fFgV72F1dAPgKnYDpiG5ppNK88k1MZxwb1DCDSKYKA+qMI4kxPPzMg==}
     peerDependencies:
       expo: '*'
 
@@ -7864,7 +7864,7 @@ snapshots:
       - supports-color
       - typescript
 
-  expo-secure-store@13.0.2(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3)):
+  expo-secure-store@58.0.4(expo@58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3)):
     dependencies:
       expo: 58.0.26(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@18.3.31)(react@18.3.1)(supports-color@8.1.1))(react@18.3.1)(supports-color@8.1.1)(typescript@6.0.3)
 
