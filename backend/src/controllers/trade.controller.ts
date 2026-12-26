@@ -16,11 +16,13 @@ import {
 } from "../services/trade.service";
 import { AppError, ErrorCode } from "../errors/errorCodes";
 import { getMediatorAllowlist } from "../lib/accessControl";
+import type { SellerShareInput } from "../schemas/domain/trade";
 
 const AMOUNT_USDC_PATTERN = /^\d+(?:\.\d{1,7})?$/;
 
 interface CreateTradeBody {
   sellerAddress?: unknown;
+  sellers?: unknown;
   amountUsdc?: unknown;
   buyerLossBps?: unknown;
   sellerLossBps?: unknown;
@@ -70,17 +72,21 @@ export class TradeController {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid buyer wallet address", 400);
       }
 
-      const {
-        sellerAddress,
-        amountUsdc,
-        buyerLossBps,
-        sellerLossBps,
-        commodity,
-        quantity,
-        unit,
-      } = req.body as CreateTradeBody;
+      const { amountUsdc, buyerLossBps, sellerLossBps, commodity, quantity, unit, ...body } =
+        req.body as CreateTradeBody;
+      // `sellers` is already shape- and sum-checked by `createTradeSchema`. The
+      // first seller leads: it is the trade's `sellerAddress` everywhere else.
+      const sellers = body.sellers as SellerShareInput[] | undefined;
+      const sellerAddress = sellers ? sellers[0]?.address : body.sellerAddress;
       if (!this.isValidPublicKey(sellerAddress)) {
         throw new AppError(ErrorCode.VALIDATION_ERROR, "Invalid sellerAddress", 400);
+      }
+      if (sellers?.some((s) => s.address.toUpperCase() === buyerAddress.toUpperCase())) {
+        throw new AppError(
+          ErrorCode.VALIDATION_ERROR,
+          "The buyer cannot be one of the sellers",
+          400,
+        );
       }
 
       const normalizedAmountUsdc = this.normalizeAmountUsdc(amountUsdc);
@@ -111,11 +117,20 @@ export class TradeController {
           400,
         );
       }
+      // The multi-seller entrypoint takes the loss ratio in whole percent.
+      if (sellers && buyerBps % 100 !== 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_ERROR,
+          "buyerLossBps and sellerLossBps must be multiples of 100 for a multi-seller trade",
+          400,
+        );
+      }
 
       const { tradeId, unsignedXdr } =
         await this.contractService.buildCreateTradeTx({
           buyerAddress,
           sellerAddress,
+          ...(sellers ? { sellers } : {}),
           amountUsdc: normalizedAmountUsdc,
           buyerLossBps: buyerBps,
           sellerLossBps: sellerBps,
@@ -124,6 +139,7 @@ export class TradeController {
         tradeId,
         buyerAddress,
         sellerAddress,
+        ...(sellers ? { sellers } : {}),
         amountUsdc: normalizedAmountUsdc,
         buyerLossBps: buyerBps,
         sellerLossBps: sellerBps,

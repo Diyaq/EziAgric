@@ -18,6 +18,11 @@ import {
 } from "@stellar/freighter-api";
 import { api, ApiError } from "@/lib/api";
 import { trackAuthEvent } from "@/lib/analytics";
+import {
+  markWalletConnected,
+  needsWalletGuide,
+  requestWalletGuide,
+} from "@/lib/wallet/connect-guide";
 
 const TOKEN_STORAGE_KEY = "amana_jwt";
 
@@ -117,6 +122,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { hasWallet, hasPermission, address } = await checkWalletState();
       const storedToken = getStoredToken();
 
+      // Wallets connected before the guide existed also count as connected.
+      if (address) markWalletConnected();
+
       let token: string | null = null;
       let isAuthenticated = false;
 
@@ -145,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [checkWalletState]);
 
   const connectWallet = useCallback(async () => {
+    if (needsWalletGuide() && !(await requestWalletGuide())) return;
+
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
 
     try {
@@ -155,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const address = requestResult.address;
+      markWalletConnected();
       setState((prev) => ({
         ...prev,
         address,

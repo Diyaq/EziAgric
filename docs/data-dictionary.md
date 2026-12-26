@@ -63,6 +63,28 @@ Core escrow trade entity. Stores trade details, status, and financial terms.
 
 ---
 
+### TradeSeller
+
+Payees of a multi-seller trade. Single-seller trades have no rows here.
+
+| Column | Type | Nullable | Description |
+|--------|------|----------|-------------|
+| id | SERIAL | No | Primary key |
+| tradeId | VARCHAR(255) | No | Trade the seller is paid from |
+| address | VARCHAR(255) | No | Seller's wallet address (lowercase) |
+| shareBps | INTEGER | No | Share of the seller proceeds in basis points; sums to 10000 per trade |
+| position | INTEGER | No | Order in the trade; 0 is the lead seller and matches `Trade.sellerAddress` |
+
+**Indexes:**
+- `TradeSeller_tradeId_address_key` (UNIQUE)
+- `TradeSeller_address_idx`
+
+**Foreign Keys:** `TradeSeller_tradeId_fkey` → Trade(tradeId)
+
+**RLS Policies:** None defined; access via API only
+
+---
+
 ### Dispute
 
 Dispute records created when buyers or sellers raise issues with a trade.

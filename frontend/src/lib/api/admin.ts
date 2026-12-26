@@ -188,6 +188,59 @@ export interface AdminBatchStatusResponse {
   failed: { tradeId: string; reason: string }[];
 }
 
+export interface AdminBatchComplianceFlagResponse {
+  flagged: string[];
+  failed: { tradeId: string; reason: string }[];
+}
+
+export interface AdminBatchCloseExpiredResponse {
+  closed: string[];
+  failed: { tradeId: string; reason: string }[];
+}
+
+/** Minimal trade shape needed to serialize a CSV export client-side. */
+export interface AdminTradeExportRow {
+  id: string;
+  status?: string;
+  amount?: string | number;
+  buyerAddress?: string;
+  sellerAddress?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+const CSV_COLUMNS = [
+  "id",
+  "status",
+  "amount",
+  "buyerAddress",
+  "sellerAddress",
+  "createdAt",
+] as const;
+
+function escapeCsvValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  const raw = typeof value === "string" ? value : String(value);
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+/**
+ * Serialize selected trades to CSV entirely on the client.
+ *
+ * Kept here (rather than in the screen) so the column set and escaping rules
+ * stay consistent wherever an admin export is offered.
+ */
+export function serializeTradesCsv(rows: AdminTradeExportRow[]): string {
+  const header = CSV_COLUMNS.join(",");
+  const lines = rows.map((row) =>
+    CSV_COLUMNS.map((column) => escapeCsvValue(row[column])).join(","),
+  );
+  return [header, ...lines].join("\r\n");
+}
+
 export interface AdminAuthClaims {
   walletAddress: string;
   tokenId: string;
@@ -195,6 +248,177 @@ export interface AdminAuthClaims {
   expiresAt: string | null;
   issuer: string | null;
   audience: string | null;
+}
+
+export interface AdminFlaggedTrade {
+  id: string;
+  tradeId?: string;
+  amount?: string | number;
+  status?: string;
+  complianceStatus?: string;
+  flaggedAt?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
+
+export interface AdminFlaggedTradesResponse {
+  trades: AdminFlaggedTrade[];
+  total?: number;
+  page?: number;
+  limit?: number;
+}
+
+export interface AdminComplianceDecisionResponse {
+  tradeId?: string;
+  id?: string;
+  status?: string;
+  complianceStatus?: string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface AdminEventStreamEvent {
+  type: string;
+  tradeId?: string;
+  actor?: string;
+  timestamp?: string;
+  data?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface AdminEventStreamHandlers {
+  onEvent: (event: AdminEventStreamEvent) => void;
+  onError?: (error: AdminApiError) => void;
+  onOpen?: () => void;
+  onClose?: () => void;
+}
+
+export interface AdminEventStreamHandle {
+  close: () => void;
+}
+
+/**
+ * Open an SSE subscription to the admin event stream.
+ *
+ * Uses `fetch` rather than `EventSource` so the admin token can be sent as a
+ * bearer header (EventSource cannot set custom headers). The stream is parsed
+ * incrementally and each `data:` payload is delivered to `onEvent`.
+ */
+export function openAdminEventStream(
+  token: string,
+  handlers: AdminEventStreamHandlers,
+  options?: AdminRequestOptions,
+): AdminEventStreamHandle {
+  if (typeof token !== "string" || token.trim() === "") {
+    throw new AdminApiError(
+      "unauthenticated",
+      "An admin token is required for admin API calls",
+      401,
+    );
+  }
+
+  const controller = new AbortController();
+  const externalSignal = options?.signal;
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: "text/event-stream",
+    Authorization: `Bearer ${token}`,
+  };
+  if (options?.correlationId) {
+    headers["x-correlation-id"] = options.correlationId;
+  }
+
+  const baseUrl =
+    typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL
+      ? process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")
+      : "";
+
+  const run = async () => {
+    try {
+      const response = await fetch(`${baseUrl}/admin/events/stream`, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new AdminApiError(
+          reasonForStatus(response.status),
+          `Event stream failed with status ${response.status}`,
+          response.status,
+        );
+      }
+
+      handlers.onOpen?.();
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new AdminApiError("network", "Event stream has no readable body", 0);
+      }
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let separatorIndex = buffer.indexOf("\n\n");
+        while (separatorIndex !== -1) {
+          const rawEvent = buffer.slice(0, separatorIndex);
+          buffer = buffer.slice(separatorIndex + 2);
+          separatorIndex = buffer.indexOf("\n\n");
+
+          const dataLines = rawEvent
+            .split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trimStart());
+
+          if (dataLines.length === 0) continue;
+          const payload = dataLines.join("\n");
+          if (!payload || payload === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(payload) as AdminEventStreamEvent;
+            handlers.onEvent(parsed);
+          } catch {
+            handlers.onEvent({ type: "message", data: { raw: payload } });
+          }
+        }
+      }
+
+      handlers.onClose?.();
+    } catch (error) {
+      if (controller.signal.aborted) {
+        handlers.onClose?.();
+        return;
+      }
+      if (error instanceof AdminApiError) {
+        handlers.onError?.(error);
+      } else {
+        handlers.onError?.(
+          new AdminApiError(
+            "network",
+            error instanceof Error ? error.message : "Event stream error",
+            0,
+            { correlationId: options?.correlationId, cause: error },
+          ),
+        );
+      }
+    }
+  };
+
+  void run();
+
+  return {
+    close: () => controller.abort(),
+  };
 }
 
 export interface AdminContractParams {
@@ -287,6 +511,75 @@ export const adminApi = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+
+    /** Flag many trades for compliance review in a single request. */
+    batchFlagCompliance: (
+      token: string,
+      body: { tradeIds: string[]; reason?: string },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminBatchComplianceFlagResponse>(
+        "/admin/trades/batch/compliance-flag",
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+
+    /** Close many expired trades in a single request. */
+    batchCloseExpired: (
+      token: string,
+      body: { tradeIds: string[] },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminBatchCloseExpiredResponse>(
+        "/admin/trades/batch/close-expired",
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+
+    /**
+     * Export the given trades as CSV. Serialization happens client-side so the
+     * export works for any selection the table currently holds.
+     */
+    exportCsv: (rows: AdminTradeExportRow[]): string => serializeTradesCsv(rows),
+
+    flagged: (
+      token: string,
+      params?: { page?: number; limit?: number },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminFlaggedTradesResponse>(
+        `/admin/trades/flagged${createQueryString({ page: params?.page, limit: params?.limit })}`,
+        token,
+        options,
+      ),
+
+    approveCompliance: (
+      token: string,
+      tradeId: string,
+      body: { reason?: string } = {},
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminComplianceDecisionResponse>(
+        `/admin/trades/${encodeURIComponent(tradeId)}/compliance/approve`,
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+
+    rejectCompliance: (
+      token: string,
+      tradeId: string,
+      body: { reason: string },
+      options?: AdminRequestOptions,
+    ) =>
+      adminRequest<AdminComplianceDecisionResponse>(
+        `/admin/trades/${encodeURIComponent(tradeId)}/compliance/reject`,
+        token,
+        { ...options, method: "POST", body: JSON.stringify(body) },
+      ),
+  },
+
+  events: {
+    stream: openAdminEventStream,
   },
 
   features: {
