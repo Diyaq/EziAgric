@@ -4,6 +4,7 @@ import { useWallet } from '../hooks/useWallet';
 import { useExchangeRate } from '../hooks/useExchangeRate';
 import { createTrade } from '../services/tradeService';
 import { formatCurrency } from '../utils/format';
+import ClawbackHelpBanner from '../components/ClawbackHelpBanner';
 import type { TradeFormData } from '../types/trade';
 
 const RATE_REFRESH_MS = 60_000;
@@ -58,6 +59,8 @@ export default function CreateTrade() {
   return (
     <div className="create-trade-page">
       <h1>Create Trade</h1>
+
+      <ClawbackHelpBanner walletAddress={address} />
 
       <div className="exchange-rate-banner" aria-live="polite">
         {isRateLoading && !rate ? (

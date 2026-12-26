@@ -37,6 +37,11 @@ export const RATE_LIMIT_CONFIG = {
     max: 20,
     message: "Evidence upload quota exceeded, try again later.",
   },
+  listingCreate: {
+    windowMs: 60 * 60 * 1000,
+    max: 30,
+    message: "Listing creation quota exceeded, try again later.",
+  },
   tradeExport: {
     windowMs: 60 * 60 * 1000,
     max: 30,

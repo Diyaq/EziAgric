@@ -242,6 +242,10 @@ export const envSchema = z.object({
     .default('true')
     .transform((value: 'true' | 'false') => value === 'true'),
   PII_SCANNER_SAMPLE_SIZE: z.coerce.number().int().positive().default(2000),
+
+  // Compliance flagging (#1005): trades above this cNGN value are flagged for
+  // admin compliance review before the buyer can lock funds.
+  COMPLIANCE_THRESHOLD_CNGN: z.coerce.number().nonnegative().default(5_000_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

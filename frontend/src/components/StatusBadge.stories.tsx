@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { StatusBadge } from './StatusBadge';
+import StatusBadge from './StatusBadge';
 
 const meta: Meta<typeof StatusBadge> = {
   title: 'Components/StatusBadge',
@@ -25,4 +25,12 @@ export const Settled: Story = {
 
 export const Disputed: Story = {
   args: { status: 'Disputed' },
+};
+
+export const UnknownStatus: Story = {
+  args: { status: 'Cancelled' },
+};
+
+export const MissingStatus: Story = {
+  args: { status: '' },
 };

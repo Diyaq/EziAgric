@@ -20,7 +20,15 @@ import {
  */
 export const createTradeSchema = createTradeInputSchema
   .superRefine(
-    (data: { buyerAddress?: string; sellerAddress?: string; amountUsdc: string }, ctx: z.RefinementCtx) => {
+    (
+      data: {
+        buyerAddress?: string;
+        sellerAddress?: string;
+        sellers?: { address: string }[];
+        amountUsdc: string;
+      },
+      ctx: z.RefinementCtx,
+    ) => {
       for (const field of ["buyerAddress", "sellerAddress"] as const) {
         const value = data[field];
         if (value !== undefined && !StrKey.isValidEd25519PublicKey(value)) {
@@ -31,6 +39,16 @@ export const createTradeSchema = createTradeInputSchema
           });
         }
       }
+
+      data.sellers?.forEach((seller, index) => {
+        if (!StrKey.isValidEd25519PublicKey(seller.address)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Invalid Stellar public key for seller",
+            path: ["sellers", index, "address"],
+          });
+        }
+      });
 
       try {
         const stroops = parseDecimalToStroops(data.amountUsdc, MONEY_DECIMALS);

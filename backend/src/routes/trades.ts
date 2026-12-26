@@ -7,8 +7,36 @@ import { createTradeSchema, updateTradeSchema } from '../schemas/tradeSchemas';
 import { logger } from '../utils/logger';
 import { buildPriceWarning } from '../services/priceFeedService';
 import { buildCursorPage, decodeCursor } from '../utils/pagination';
+import { complianceService } from '../services/complianceService';
+import { userService } from '../services/userService';
 
 const router = Router();
+
+interface UserProfile {
+  id: string;
+  displayName: string;
+  trustScore: number;
+  cooperativeName?: string;
+}
+
+async function buildUserProfile(userId: string): Promise<UserProfile | null> {
+  const user = await userService.getUserById(userId);
+  if (!user) {
+    return null;
+  }
+
+  const profile: UserProfile = {
+    id: user.id,
+    displayName: user.displayName ?? user.name ?? '',
+    trustScore: user.trustScore ?? 0,
+  };
+
+  if (user.cooperativeName) {
+    profile.cooperativeName = user.cooperativeName;
+  }
+
+  return profile;
+}
 
 const PUBLIC_TRADE_FIELDS = ['commodity', 'quantity', 'price', 'state', 'date'] as const;
 
@@ -61,6 +89,43 @@ router.get('/public', async (req: Request, res: Response) => {
   } catch (error) {
     logger.error('Failed to list public trades', { error });
     return res.status(500).json({ error: 'Failed to list public trades' });
+  }
+});
+
+/**
+ * GET /trades/:id/participants
+ * Returns buyer and seller profile summaries for a trade.
+ */
+router.get('/:id/participants', authenticate, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const trade = await tradeService.getTradeById(id);
+
+    if (!trade) {
+      return res.status(404).json({ error: 'Trade not found' });
+    }
+
+    const userId = req.user!.id;
+    const isAdmin = req.user!.role === 'admin';
+    const isParticipant = trade.buyerId === userId || trade.sellerId === userId;
+
+    if (!isAdmin && !isParticipant) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const [buyer, seller] = await Promise.all([
+      buildUserProfile(trade.buyerId),
+      buildUserProfile(trade.sellerId),
+    ]);
+
+    if (!buyer || !seller) {
+      return res.status(404).json({ error: 'Participant not found' });
+    }
+
+    return res.json({ buyer, seller });
+  } catch (error) {
+    logger.error('Failed to fetch trade participants', { error, tradeId: req.params.id });
+    return res.status(500).json({ error: 'Failed to fetch trade participants' });
   }
 });
 
@@ -130,6 +195,9 @@ router.post('/', authenticate, validate(createTradeSchema), async (req: Request,
   try {
     const trade = await tradeService.createTrade(req.user!.id, req.body);
 
+    // Flag high-value trades for compliance review (never blocks creation).
+    const compliance = await complianceService.flagTradeIfRequired(trade);
+
     // Informational only — never blocks trade creation.
     const { commodity, quantity, price } = req.body ?? {};
     let priceWarning: Awaited<ReturnType<typeof buildPriceWarning>> = null;
@@ -139,11 +207,52 @@ router.post('/', authenticate, validate(createTradeSchema), async (req: Request,
 
     return res.status(201).json({
       trade,
+      complianceStatus: compliance?.status ?? 'not_required',
+      ...(compliance?.flagged ? { complianceFlagged: true } : {}),
       ...(priceWarning ? { priceWarning } : {}),
     });
   } catch (error) {
     logger.error('Failed to create trade', { error });
     return res.status(500).json({ error: 'Failed to create trade' });
+  }
+});
+
+/**
+ * POST /trades/:id/lock-funds
+ * Locks buyer funds for a trade. Blocked while compliance review is pending.
+ */
+router.post('/:id/lock-funds', authenticate, async (req: Request, res: Response) => {
+  try {
+    const trade = await tradeService.getTradeById(req.params.id);
+
+    if (!trade) {
+      return res.status(404).json({ error: 'Trade not found' });
+    }
+
+    const compliance = await complianceService.getTradeComplianceStatus(req.params.id);
+    if (compliance?.flagged && compliance.status === 'pending') {
+      return res.status(409).json({
+        error: 'Trade is flagged for compliance review and awaiting admin approval',
+        code: 'COMPLIANCE_PENDING',
+      });
+    }
+    if (compliance?.flagged && compliance.status === 'rejected') {
+      return res.status(403).json({
+        error: 'Trade was rejected by compliance review',
+        code: 'COMPLIANCE_REJECTED',
+        reason: compliance.reason,
+      });
+    }
+
+    const updated = await tradeService.lockFunds(req.params.id, req.user!.id);
+    if (!updated) {
+      return res.status(404).json({ error: 'Trade not found' });
+    }
+
+    return res.json(updated);
+  } catch (error) {
+    logger.error('Failed to lock funds', { error, tradeId: req.params.id });
+    return res.status(500).json({ error: 'Failed to lock funds' });
   }
 });
 
